@@ -2,12 +2,14 @@
   "schema_version": 1,
   "id": "workbuddy-proxy",
   "name": "WorkBuddy Proxy",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "WorkBuddy China (CodeBuddy) & International reverse-proxy provider with native Rust streaming, model discovery, and quota reporting.",
-  "description_zh": "WorkBuddy 国内版（CodeBuddy 套餐）与国际版反代 Provider：走 Rust 原生流式转发，支持 API Key / OAuth / 桌面端凭据、动态模型发现与原生额度卡片。",
+  "description_zh": "WorkBuddy 国内版（CodeBuddy 套餐）与国际版反代 Provider：走 Rust 原生流式转发，支持 API Key / OAuth 令牌、动态模型发现与原生额度卡片。",
   "author": "Edward-lyz",
   "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/workbuddy-proxy",
-  "kinds": ["provider"],
+  "kinds": [
+    "provider"
+  ],
   "runtime": {
     "kind": "node_stdio",
     "entry": "index.mjs"
@@ -44,8 +46,14 @@
       "kind": "select",
       "default": "cn",
       "options": [
-        { "value": "cn", "label": "China (CodeBuddy / copilot.tencent.com)" },
-        { "value": "intl", "label": "International (www.workbuddy.ai)" }
+        {
+          "value": "cn",
+          "label": "China (CodeBuddy / copilot.tencent.com)"
+        },
+        {
+          "value": "intl",
+          "label": "International (www.workbuddy.ai)"
+        }
       ]
     },
     {
@@ -88,7 +96,7 @@
     {
       "key": "base_url_override",
       "label": "Custom Base URL (Optional)",
-      "description": "Override upstream API base URL (must include /v2 or full base path).",
+      "description": "HTTPS-only override of the upstream API base URL (must include /v2 or the full base path).",
       "kind": "text",
       "required": false
     },
@@ -97,11 +105,15 @@
       "label": "Fallback to Local WorkBuddy Desktop Auth",
       "description": "Read unencrypted WorkBuddy desktop sign-in file when no key/token is configured.",
       "kind": "boolean",
-      "default": false
+      "default": true
     }
   ],
   "ui": {
-    "slots": ["quota_wall", "provider_badge", "plugin_detail"],
+    "slots": [
+      "quota_wall",
+      "provider_badge",
+      "plugin_detail"
+    ],
     "actions": [
       {
         "id": "test_auth",

@@ -10,5 +10,5 @@ Pure Rust declarative middleware plugin (`runtime: declarative`, zero child proc
 
 ## Install
 ```sh
-codex-mixin plugin native install stream-redaction
+codex-mixin plugin install stream-redaction
 ```

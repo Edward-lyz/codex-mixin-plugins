@@ -15,13 +15,13 @@ Official native plugin repository and marketplace index (`market.json`) for [cod
 
 ```sh
 # Browse the market
-codex-mixin plugin native market
+codex-mixin plugin market
 
 # Install official plugins
-codex-mixin plugin native install workbuddy-proxy
-codex-mixin plugin native install model-fingerprint
-codex-mixin plugin native install stream-redaction
-codex-mixin plugin native install model-health-observer
+codex-mixin plugin install workbuddy-proxy
+codex-mixin plugin install model-fingerprint
+codex-mixin plugin install stream-redaction
+codex-mixin plugin install model-health-observer
 ```
 
 Or open the **Plugins → Mixin Plugins** tab in the GPUI Desktop App or Web Control Panel for one-click install, settings forms, quota cards, and fingerprint probes.
