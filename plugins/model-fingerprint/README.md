@@ -10,6 +10,6 @@ Hybrid passive telemetry observer + salted active challenge probe plugin for det
 
 ## Install
 ```sh
-codex-mixin plugin native install model-fingerprint
-codex-mixin plugin native probe --id=model-fingerprint --provider=<provider> --model=<model>
+codex-mixin plugin install model-fingerprint
+codex-mixin plugin probe --id=model-fingerprint --provider=<provider> --model=<model>
 ```

@@ -9,5 +9,5 @@ Pure Rust declarative observer & stream guard plugin (`runtime: declarative`, ze
 
 ## Install
 ```sh
-codex-mixin plugin native install model-health-observer
+codex-mixin plugin install model-health-observer
 ```

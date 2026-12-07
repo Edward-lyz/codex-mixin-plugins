@@ -11,24 +11,13 @@ const DEFAULT_ENDPOINTS = {
   intl: 'https://www.workbuddy.ai/v2',
 };
 
-const FALLBACK_MODELS = [
-  { id: 'claude-4.6-opus', display_name: 'Claude 4.6 Opus (WorkBuddy)', context_window: 200000, max_output_tokens: 32000, supports_thinking: true, supports_image: true },
-  { id: 'claude-4.6-sonnet', display_name: 'Claude 4.6 Sonnet (WorkBuddy)', context_window: 200000, max_output_tokens: 32000, supports_thinking: true, supports_image: true },
-  { id: 'claude-4.5-sonnet', display_name: 'Claude 4.5 Sonnet (WorkBuddy)', context_window: 200000, max_output_tokens: 16384, supports_thinking: true, supports_image: true },
-  { id: 'gpt-5.4', display_name: 'GPT-5.4 (WorkBuddy)', context_window: 272000, max_output_tokens: 32000, supports_thinking: true, supports_image: true },
-  { id: 'gpt-5.3-codex', display_name: 'GPT-5.3 Codex (WorkBuddy)', context_window: 272000, max_output_tokens: 32000, supports_thinking: true, supports_image: true },
-  { id: 'gemini-2.5-pro', display_name: 'Gemini 2.5 Pro (WorkBuddy)', context_window: 1000000, max_output_tokens: 65536, supports_thinking: true, supports_image: true },
-  { id: 'deepseek-v3.2', display_name: 'DeepSeek V3.2 (WorkBuddy)', context_window: 128000, max_output_tokens: 16384, supports_thinking: true, supports_image: false },
-  { id: 'glm-4.7', display_name: 'GLM 4.7 (WorkBuddy)', context_window: 128000, max_output_tokens: 16384, supports_thinking: true, supports_image: false },
-];
-
 function loadState() {
   try {
     if (existsSync(STATE_PATH)) {
       return JSON.parse(readFileSync(STATE_PATH, 'utf8'));
     }
   } catch {}
-  return { last_quota: null, last_models_count: FALLBACK_MODELS.length, last_checked_at: null };
+  return { last_quota: null, last_models_count: null, last_checked_at: null };
 }
 
 function saveState(state) {
@@ -37,11 +26,18 @@ function saveState(state) {
   } catch {}
 }
 
-function resolveBaseUrl(settings) {
+function resolveBaseUrl(settings, creds) {
   const override = String(settings?.base_url_override || '').trim().replace(/\/+$/, '');
-  if (override) return override;
-  const host = String(settings?.enterprise_host || '').trim().replace(/^https?:\/\//, '').replace(/\/+$/, '');
-  if (host && host !== 'tencent.sso.copilot.tencent.com') {
+  if (override) {
+    // The override carries the same Authorization header as the real endpoint,
+    // so it may never be plain HTTP.
+    if (!/^https:\/\//i.test(override)) {
+      throw new Error('Custom Base URL must start with https:// — credentials are sent to it.');
+    }
+    return override;
+  }
+  const host = String(settings?.enterprise_host || creds?.domain || '').trim().toLowerCase();
+  if (creds?.mode !== 'api_key' && /^(?!tencent\.sso\.)([a-z0-9-]+\.sso\.copilot\.tencent\.com|[a-z0-9-]+\.copilot\.qq\.com|[a-z0-9-]+\.sso\.codebuddy\.cn)$/.test(host)) {
     return `https://${host}/v2`;
   }
   return settings?.region === 'intl' ? DEFAULT_ENDPOINTS.intl : DEFAULT_ENDPOINTS.cn;
@@ -69,13 +65,14 @@ function readDesktopAuth(region) {
     throw new Error('WorkBuddy desktop auth file appears encrypted (v5.6+); configure an API Key or OAuth Access Token instead.');
   }
   const parsed = JSON.parse(raw);
-  const accessToken = parsed.accessToken || parsed.access_token || parsed.token;
+  const accessToken = parsed.auth?.accessToken || parsed.accessToken || parsed.access_token || parsed.token;
   if (!accessToken) return null;
   return {
     mode: 'desktop_oauth',
     token: String(accessToken),
-    userId: parsed.uid || parsed.userId || parsed.user_id || null,
-    enterpriseId: parsed.enterpriseId || parsed.enterprise_id || null,
+    userId: parsed.account?.uid || parsed.uid || parsed.userId || parsed.user_id || null,
+    enterpriseId: parsed.account?.enterpriseId || parsed.enterpriseId || parsed.enterprise_id || null,
+    domain: parsed.auth?.domain || null,
   };
 }
 
@@ -103,13 +100,18 @@ function resolveCredentials(settings, secrets) {
   if (settings?.use_desktop_auth) {
     const desktop = readDesktopAuth(settings?.region);
     if (desktop) return desktop;
+    throw new Error('WorkBuddy desktop is not signed in; sign in to the desktop app or configure an API key or OAuth token.');
   }
   return { mode: 'unconfigured' };
 }
 
-function buildHeaders(creds) {
+function buildHeaders(creds, settings) {
   const headers = {
-    'X-Client-Name': 'codex-mixin-workbuddy-proxy',
+    'User-Agent': `WorkBuddy/5.9.3 ${settings?.region === 'intl' ? 'workbuddy-ai' : 'WorkBuddy'}/5.9.3 CLI/2.165.0`,
+    'X-Product': 'SaaS', 'X-IDE-Type': 'WorkBuddy', 'X-IDE-Name': 'WorkBuddy',
+    'X-IDE-Version': '5.9.3', 'X-Requested-With': 'XMLHttpRequest',
+    'X-Agent-Intent': 'craft', 'X-Agent-Purpose': 'conversation',
+    'X-Agent-Type': 'main', 'X-Agent-Runtime': 'local-agent',
   };
   if (creds.mode === 'api_key') {
     headers['Authorization'] = `Bearer ${creds.apiKey}`;
@@ -117,7 +119,8 @@ function buildHeaders(creds) {
     headers['X-User-Id'] = creds.userId;
   } else if (creds.mode === 'oauth' || creds.mode === 'desktop_oauth') {
     headers['Authorization'] = `Bearer ${creds.token}`;
-    if (creds.userId) headers['X-User-Id'] = creds.userId;
+    headers['X-User-Id'] = creds.userId || '';
+    headers['X-Domain'] = creds.domain || settings?.enterprise_host || new URL(resolveBaseUrl(settings)).host;
   }
   if (creds.enterpriseId) {
     headers['X-Enterprise-Id'] = creds.enterpriseId;
@@ -127,6 +130,15 @@ function buildHeaders(creds) {
 }
 
 function parseRemoteModels(json) {
+  if (json?.code) return [];
+  const cfg = json?.data || json;
+  if (Array.isArray(cfg?.agents) && Array.isArray(cfg?.models)) {
+    const cli = cfg.agents.find((agent) => agent.name === 'cli');
+    if (cli && Array.isArray(cli.models)) {
+      const ids = [...cli.models, ...cfg.models.filter((item) => item.id?.startsWith('custom:')).map((item) => item.id)];
+      json = { models: [...new Set(ids)].map((id) => cfg.models.find((item) => item.id === id) || { id }) };
+    }
+  }
   const rawList =
     (Array.isArray(json?.data) && json.data) ||
     (Array.isArray(json?.models) && json.models) ||
@@ -142,7 +154,7 @@ function parseRemoteModels(json) {
       context_window: Number(item?.context_window || item?.contextWindow || item?.maxInputTokens || 128000) || 128000,
       max_output_tokens: Number(item?.max_output_tokens || item?.maxOutputTokens || 16384) || 16384,
       supports_thinking: Boolean(item?.reasoning ?? item?.supports_thinking ?? true),
-      supports_image: Boolean(item?.supports_image ?? item?.vision ?? true),
+      supports_image: Boolean(item?.supportsImages ?? item?.supports_image ?? item?.vision ?? false),
     });
   }
   return models;
@@ -167,85 +179,56 @@ async function handlePrepareRequest({ settings, secrets, payload }) {
   if (creds.mode === 'unconfigured') {
     throw new Error('WorkBuddy credentials are not configured. Set an API Key or OAuth token in plugin settings.');
   }
-  const baseUrl = resolveBaseUrl(settings);
+  const baseUrl = resolveBaseUrl(settings, creds);
   const url = `${baseUrl}/chat/completions`;
-  const headers = buildHeaders(creds);
+  const headers = buildHeaders(creds, settings);
   return {
     url,
     headers,
-    cache_ttl_secs: creds.mode === 'api_key' ? 600 : 120,
+    cache_ttl_secs: creds.mode === 'desktop_oauth' ? 0 : 120,
   };
 }
 
 async function handleListModels({ settings, secrets }) {
   const state = loadState();
   const creds = resolveCredentials(settings, secrets);
-  const baseUrl = resolveBaseUrl(settings);
-  if (creds.mode !== 'unconfigured') {
-    const headers = buildHeaders(creds);
-    const shouldTryConfig =
-      creds.mode !== 'api_key' ||
-      creds.apiKey.startsWith('ck_') ||
-      creds.apiKey.startsWith('pt_') ||
-      Boolean(settings?.base_url_override);
-    if (shouldTryConfig) {
-      const origin = baseUrl.replace(/\/v2$/, '');
-      for (const candidate of [`${origin}/v3/config`, `${baseUrl}/models`]) {
-        try {
-          const res = await fetchJson(candidate, headers, 6000);
-          if (res.ok && res.body) {
-            const parsed = parseRemoteModels(res.body);
-            if (parsed.length > 0) {
-              state.last_models_count = parsed.length;
-              state.last_checked_at = new Date().toISOString();
-              saveState(state);
-              return { models: parsed };
-            }
-          }
-        } catch {}
-      }
+  const baseUrl = resolveBaseUrl(settings, creds);
+  if (creds.mode === 'unconfigured') {
+    throw new Error('WorkBuddy credentials are not configured. Set an API Key or OAuth token, or enable desktop sign-in reuse in plugin settings.');
+  }
+  const headers = buildHeaders(creds, settings);
+  // A CLI-prefixed key only serves /v3/config; the plain model list needs an
+  // OAuth or console key.
+  const candidates =
+    creds.mode === 'api_key' && !/^c[kt]_/.test(creds.apiKey) && !settings?.base_url_override
+      ? []
+      : [`${baseUrl.replace(/\/v2$/, '')}/v3/config`, `${baseUrl}/models`];
+  const failures = [];
+  for (const candidate of candidates) {
+    let res;
+    try {
+      res = await fetchJson(candidate, headers, 6000);
+    } catch (error) {
+      failures.push(`${new URL(candidate).pathname}: ${error.message}`);
+      continue;
     }
+    if (!res.ok) {
+      failures.push(`${new URL(candidate).pathname}: HTTP ${res.status}${res.status === 401 || res.status === 403 ? ' (credentials rejected or expired)' : ''}`);
+      continue;
+    }
+    const parsed = parseRemoteModels(res.body);
+    if (parsed.length > 0) {
+      state.last_models_count = parsed.length;
+      state.last_checked_at = new Date().toISOString();
+      saveState(state);
+      return { models: parsed };
+    }
+    failures.push(`${new URL(candidate).pathname}: no usable models in the response`);
   }
-  state.last_models_count = FALLBACK_MODELS.length;
-  saveState(state);
-  return { models: FALLBACK_MODELS };
-}
-
-function normalizeQuotaWindows(body) {
-  if (!body || typeof body !== 'object') return [];
-  if (Array.isArray(body.windows)) {
-    return body.windows.map((w, idx) => ({
-      quota_id: String(w.quota_id || w.id || `window_${idx}`),
-      label: String(w.label || w.name || 'Credits'),
-      currency: w.currency || null,
-      unit: w.unit || 'credits',
-      used: typeof w.used === 'number' ? w.used : null,
-      limit: typeof w.limit === 'number' ? w.limit : null,
-      remaining: typeof w.remaining === 'number' ? w.remaining : null,
-      reset_at: typeof w.reset_at === 'number' ? w.reset_at : null,
-      window_seconds: typeof w.window_seconds === 'number' ? w.window_seconds : null,
-      error: null,
-    }));
-  }
-  const data = body.data || body;
-  const total = Number(data.totalCredits ?? data.total_credits ?? data.limit ?? NaN);
-  const remain = Number(data.remainingCredits ?? data.remaining_credits ?? data.remaining ?? NaN);
-  const used = Number(data.usedCredits ?? data.used_credits ?? data.used ?? (Number.isFinite(total) && Number.isFinite(remain) ? total - remain : NaN));
-  if (Number.isFinite(total) || Number.isFinite(remain) || Number.isFinite(used)) {
-    return [{
-      quota_id: 'workbuddy_credits',
-      label: data.planName || 'CodeBuddy Credits',
-      currency: data.currency || null,
-      unit: data.unit || 'credits',
-      used: Number.isFinite(used) ? used : null,
-      limit: Number.isFinite(total) ? total : null,
-      remaining: Number.isFinite(remain) ? remain : (Number.isFinite(total) && Number.isFinite(used) ? Math.max(0, total - used) : null),
-      reset_at: typeof data.resetAt === 'number' ? data.resetAt : null,
-      window_seconds: typeof data.windowSeconds === 'number' ? data.windowSeconds : null,
-      error: null,
-    }];
-  }
-  return [];
+  throw new Error(
+    `WorkBuddy model discovery failed${candidates.length ? ` (${failures.join('; ')})` : ': this credential type does not expose a model list'}.\n` +
+      'Add the models manually under the provider, or use an OAuth token / CLI key.',
+  );
 }
 
 async function handleFetchQuota({ settings, secrets }) {
@@ -264,15 +247,20 @@ async function handleFetchQuota({ settings, secrets }) {
       }],
     };
   }
-  const baseUrl = resolveBaseUrl(settings);
-  const headers = buildHeaders(creds);
+  const baseUrl = resolveBaseUrl(settings, creds);
+  const headers = buildHeaders(creds, settings);
   const origin = baseUrl.replace(/\/v2$/, '');
-  const candidates = [`${baseUrl}/billing/quota`, `${origin}/v2/billing/usage`, `${origin}/v3/quota`];
-  for (const url of candidates) {
+  if (creds.mode !== 'api_key') for (const path of ['/billing/meter/get-user-resource-summary', '/billing/meter/get-enterprise-user-usage']) {
     try {
-      const res = await fetchJson(url, headers, 6000);
-      if (res.ok && res.body) {
-        const windows = normalizeQuotaWindows(res.body);
+      const response = await fetch(`${origin}${path}`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json', Accept: 'application/json' }, body: '{}', signal: AbortSignal.timeout(6000) });
+      const body = await response.json();
+      if (response.ok && !body.code && body.data) {
+        const data = body.data;
+        const groups = (data.CreditGroups || []).filter((p) => p.CycleTotalCapacity != null && p.CycleTotalCapacity !== '');
+        const packages = groups.length ? groups : (data.Packages || []).filter((p) => p.CycleTotalCapacity != null && p.CycleTotalCapacity !== '');
+        const limit = packages.length ? packages.reduce((n, p) => n + Number(p.CycleTotalCapacity || 0), 0) : Number(data.limitNum || 0);
+        const used = packages.length ? packages.reduce((n, p) => n + Number(p.CycleUsedCapacity || 0), 0) : Number(data.credit || 0);
+        const windows = limit > 0 && Number.isFinite(used) ? [{ quota_id: 'workbuddy_credits', label: 'Credits', unit: 'credits', used, limit, remaining: Math.max(0, limit - used) }] : [];
         if (windows.length > 0) {
           state.last_quota = windows;
           state.last_checked_at = new Date().toISOString();
@@ -332,7 +320,14 @@ function buildUiView(settings, secrets) {
       cards: [
         { label: 'Auth Mode', value: authLabel, sublabel: settings?.region === 'intl' ? 'International' : 'China (CodeBuddy)', tone: authTone },
         { label: 'Fast-Path Rust HTTP', value: 'Active', sublabel: 'Zero JS on SSE stream', tone: 'primary' },
-        { label: 'Catalog Models', value: String(state.last_models_count || FALLBACK_MODELS.length), sublabel: state.last_checked_at ? 'Synced' : 'Default catalog', tone: 'neutral' },
+        {
+          label: 'Catalog Models',
+          value: state.last_models_count ? String(state.last_models_count) : 'Not synced',
+          sublabel: state.last_checked_at
+            ? `Synced ${new Date(state.last_checked_at).toLocaleString()}`
+            : 'Run "Refresh models"',
+          tone: state.last_models_count ? 'neutral' : 'warning',
+        },
       ],
     },
     {
@@ -341,7 +336,7 @@ function buildUiView(settings, secrets) {
       items: [
         { key: 'Upstream API', value: `${baseUrl}/chat/completions` },
         { key: 'Enterprise ID', value: settings?.enterprise_id || 'Personal account' },
-        { key: 'User Header', value: creds.userId || 'Auto' },
+        { key: 'User Header', value: creds.mode === 'api_key' ? 'Derived from API key' : (creds.userId || 'Not set') },
       ],
     },
   ];
@@ -393,12 +388,19 @@ async function handleAction({ settings, secrets, payload }) {
         view: buildUiView(settings, secrets),
       };
     }
-    const baseUrl = resolveBaseUrl(settings);
+    const baseUrl = resolveBaseUrl(settings, creds);
+    let response;
+    try {
+      response = await fetchJson(`${baseUrl.replace(/\/v2$/, '')}/v3/config`, buildHeaders(creds, settings), 6000);
+    } catch {
+      return { plugin_id: 'workbuddy-proxy', action_id: actionId, ok: false, message: 'Could not reach the WorkBuddy configuration endpoint.', view: buildUiView(settings, secrets) };
+    }
+    const ok = response.ok && !response.body?.code;
     return {
       plugin_id: 'workbuddy-proxy',
       action_id: actionId,
-      ok: true,
-      message: `Credentials ready (${creds.mode}) targeting ${baseUrl}/chat/completions`,
+      ok,
+      message: ok ? 'WorkBuddy accepted the credentials.' : `WorkBuddy configuration check failed (HTTP ${response.status}).`,
       view: buildUiView(settings, secrets),
     };
   }
