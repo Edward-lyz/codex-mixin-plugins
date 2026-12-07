@@ -1,0 +1,152 @@
+{
+  "schema_version": 1,
+  "id": "stream-redaction",
+  "name": "Stream Redaction Guard",
+  "version": "1.0.0",
+  "description": "Pure Rust zero-process PII and secret redaction middleware with deterministic session placeholders (prompt-cache safe) and bounded streaming restoration.",
+  "description_zh": "纯 Rust 零进程流式可逆脱敏守护：自动替换 API Key、JWT、内网 IP、手机号、邮箱与自定义正则，同一会话占位符固定不破 Prompt Cache，流式逐块无损还原。",
+  "author": "Edward-lyz",
+  "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/stream-redaction",
+  "kinds": ["middleware"],
+  "runtime": {
+    "kind": "declarative"
+  },
+  "capabilities": {
+    "hooks": ["before_request", "on_stream_event"]
+  },
+  "permissions": {
+    "net_hosts": [],
+    "secrets": "none",
+    "read_body": true,
+    "mutate_body": true,
+    "fs_data": false
+  },
+  "settings_schema": [
+    {
+      "key": "reversible",
+      "label": "Reversible Stream Restoration",
+      "description": "Restore masked placeholders back to original text in streaming responses.",
+      "kind": "boolean",
+      "default": true
+    },
+    {
+      "key": "rule_api_keys",
+      "label": "Mask OpenAI/Anthropic API Keys (sk-...)",
+      "kind": "boolean",
+      "default": true
+    },
+    {
+      "key": "rule_github_tokens",
+      "label": "Mask GitHub Tokens (ghp_/gho_...)",
+      "kind": "boolean",
+      "default": true
+    },
+    {
+      "key": "rule_aws_keys",
+      "label": "Mask AWS Access Key IDs (AKIA...)",
+      "kind": "boolean",
+      "default": true
+    },
+    {
+      "key": "rule_jwt_tokens",
+      "label": "Mask JWT Tokens",
+      "kind": "boolean",
+      "default": true
+    },
+    {
+      "key": "rule_private_ipv4",
+      "label": "Mask RFC1918 Private IPv4 Addresses",
+      "kind": "boolean",
+      "default": false
+    },
+    {
+      "key": "rule_cn_mobile",
+      "label": "Mask Chinese Mobile Numbers",
+      "kind": "boolean",
+      "default": false
+    },
+    {
+      "key": "custom_patterns",
+      "label": "Custom Regex Patterns (comma-separated)",
+      "description": "Additional regex patterns to mask.",
+      "kind": "string_list",
+      "default": []
+    },
+    {
+      "key": "providers_include",
+      "label": "Only Apply to Providers (optional)",
+      "description": "Leave empty to protect all providers, or list specific provider IDs.",
+      "kind": "string_list",
+      "default": []
+    },
+    {
+      "key": "providers_exclude",
+      "label": "Exclude Providers (optional)",
+      "description": "Provider IDs to bypass redaction (e.g. trusted internal endpoints).",
+      "kind": "string_list",
+      "default": []
+    }
+  ],
+  "ui": {
+    "slots": ["dashboard_card", "plugin_detail"],
+    "actions": [
+      {
+        "id": "reset_telemetry",
+        "label": "Reset Counters",
+        "primary": false
+      }
+    ]
+  },
+  "declarative": {
+    "redaction_rules": [
+      {
+        "id": "api_keys",
+        "label": "API Keys (sk-...)",
+        "kind_tag": "KEY",
+        "pattern": "\\bsk-[A-Za-z0-9_-]{20,}\\b",
+        "action": "mask_reversible",
+        "enabled": true
+      },
+      {
+        "id": "github_tokens",
+        "label": "GitHub Tokens",
+        "kind_tag": "GH",
+        "pattern": "\\bgh[pousr]_[A-Za-z0-9]{20,}\\b",
+        "action": "mask_reversible",
+        "enabled": true
+      },
+      {
+        "id": "aws_keys",
+        "label": "AWS Access Key IDs",
+        "kind_tag": "AWS",
+        "pattern": "\\bAKIA[0-9A-Z]{16}\\b",
+        "action": "mask_reversible",
+        "enabled": true
+      },
+      {
+        "id": "jwt_tokens",
+        "label": "JWT Tokens",
+        "kind_tag": "JWT",
+        "pattern": "\\beyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\b",
+        "action": "mask_reversible",
+        "enabled": true
+      },
+      {
+        "id": "private_ipv4",
+        "label": "Private IPv4",
+        "kind_tag": "IP",
+        "pattern": "\\b(?:10\\.\\d{1,3}|172\\.(?:1[6-9]|2\\d|3[01])|192\\.168)\\.\\d{1,3}\\.\\d{1,3}\\b",
+        "action": "mask_reversible",
+        "enabled": false
+      },
+      {
+        "id": "cn_mobile",
+        "label": "CN Mobile Phone",
+        "kind_tag": "PHONE",
+        "pattern": "\\b1[3-9]\\d{9}\\b",
+        "action": "mask_reversible",
+        "enabled": false
+      }
+    ]
+  }
+}

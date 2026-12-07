@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-07T08:46:09Z",
+  "repository": "https://github.com/Edward-lyz/codex-mixin-plugins",
+  "plugins": [
+    {
+      "id": "model-fingerprint",
+      "name": "Model Fingerprint & Degradation Detector",
+      "version": "1.0.0",
+      "description": "Hybrid passive baseline monitor + salted active challenge probes to detect model substitution, silent quantization, and degradation with automatic failover integration.",
+      "description_zh": "模型指纹探测与降智检测：平时零成本跟踪速度/思考占比/模型名漂移，按需发起加盐轻量挑战探针计算指纹分并保留证据，确认异常自动联动路由切走流量。",
+      "author": "Edward-lyz",
+      "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/model-fingerprint",
+      "kinds": [
+        "observer",
+        "probe"
+      ],
+      "runtime": "node_stdio",
+      "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/model-fingerprint-1.0.0.tar.gz",
+      "sha256": "22dd58b0715c0a085bb4771af6d3b4b68005b4a4657ff9f681246175179e7359"
+    },
+    {
+      "id": "model-health-observer",
+      "name": "Model Health & Stream Guard",
+      "version": "1.0.0",
+      "description": "Pure Rust zero-process model telemetry observer (TTFT, TPOT, cache hit, errors) with automatic failover degradation and empty-reply / <think> stream guards.",
+      "description_zh": "纯 Rust 零进程模型状态观测与流式守护：实时聚合 TTFT、吐字速度、缓存命中率与连续报错，自动标记降级渠道触发故障转移，并可选拦截空回复与剥离 <think> 标签。",
+      "author": "Edward-lyz",
+      "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/model-health-observer",
+      "kinds": [
+        "observer",
+        "middleware"
+      ],
+      "runtime": "declarative",
+      "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/model-health-observer-1.0.0.tar.gz",
+      "sha256": "0060aa8c69d70d91cec1ba5ed32104438d55ab7b598a090e5dd1b070cedb213d"
+    },
+    {
+      "id": "stream-redaction",
+      "name": "Stream Redaction Guard",
+      "version": "1.0.0",
+      "description": "Pure Rust zero-process PII and secret redaction middleware with deterministic session placeholders (prompt-cache safe) and bounded streaming restoration.",
+      "description_zh": "纯 Rust 零进程流式可逆脱敏守护：自动替换 API Key、JWT、内网 IP、手机号、邮箱与自定义正则，同一会话占位符固定不破 Prompt Cache，流式逐块无损还原。",
+      "author": "Edward-lyz",
+      "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/stream-redaction",
+      "kinds": [
+        "middleware"
+      ],
+      "runtime": "declarative",
+      "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/stream-redaction-1.0.0.tar.gz",
+      "sha256": "b0aaf28da56f7168b76c44b65451833f514791d41a378637ec4631e695581662"
+    },
+    {
+      "id": "workbuddy-proxy",
+      "name": "WorkBuddy Proxy",
+      "version": "1.0.0",
+      "description": "WorkBuddy China (CodeBuddy) & International reverse-proxy provider with native Rust streaming, model discovery, and quota reporting.",
+      "description_zh": "WorkBuddy 国内版（CodeBuddy 套餐）与国际版反代 Provider：走 Rust 原生流式转发，支持 API Key / OAuth / 桌面端凭据、动态模型发现与原生额度卡片。",
+      "author": "Edward-lyz",
+      "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/workbuddy-proxy",
+      "kinds": [
+        "provider"
+      ],
+      "runtime": "node_stdio",
+      "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/workbuddy-proxy-1.0.0.tar.gz",
+      "sha256": "fb32daf0e1263cd27a267b177da01d3bbe820f521fe880fc8041f471dfea6b60"
+    }
+  ]
+}

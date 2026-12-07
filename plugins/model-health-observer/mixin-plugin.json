@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "id": "model-health-observer",
+  "name": "Model Health & Stream Guard",
+  "version": "1.0.0",
+  "description": "Pure Rust zero-process model telemetry observer (TTFT, TPOT, cache hit, errors) with automatic failover degradation and empty-reply / <think> stream guards.",
+  "description_zh": "纯 Rust 零进程模型状态观测与流式守护：实时聚合 TTFT、吐字速度、缓存命中率与连续报错，自动标记降级渠道触发故障转移，并可选拦截空回复与剥离 <think> 标签。",
+  "author": "Edward-lyz",
+  "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/model-health-observer",
+  "kinds": ["observer", "middleware"],
+  "runtime": {
+    "kind": "declarative"
+  },
+  "capabilities": {
+    "hooks": ["on_stream_event", "on_turn_finished"]
+  },
+  "permissions": {
+    "net_hosts": [],
+    "secrets": "none",
+    "read_body": false,
+    "mutate_body": false,
+    "fs_data": false
+  },
+  "settings_schema": [
+    {
+      "key": "auto_degrade",
+      "label": "Auto-Degrade Flaky Targets in Failover",
+      "description": "Deprioritize models in failover routes when consecutive failures or slow TTFT thresholds trigger.",
+      "kind": "boolean",
+      "default": true
+    },
+    {
+      "key": "failure_threshold",
+      "label": "Consecutive Failure Threshold",
+      "kind": "number",
+      "default": 3
+    },
+    {
+      "key": "slow_ttft_ms",
+      "label": "Slow TTFT P95 Threshold (ms)",
+      "kind": "number",
+      "default": 15000
+    },
+    {
+      "key": "guard_empty_reply",
+      "label": "Guard Empty Reasoning-Only Replies",
+      "description": "Fail turns that output reasoning tokens without any visible reply or tool call so clients retry cleanly.",
+      "kind": "boolean",
+      "default": true
+    },
+    {
+      "key": "strip_think_tags",
+      "label": "Strip <think>...</think> Tags",
+      "description": "Strip raw <think> tags from streamed text deltas.",
+      "kind": "boolean",
+      "default": false
+    }
+  ],
+  "ui": {
+    "slots": ["dashboard_card", "plugin_detail"],
+    "actions": [
+      {
+        "id": "clear_health",
+        "label": "Clear Health Signals",
+        "primary": false
+      },
+      {
+        "id": "reset_telemetry",
+        "label": "Reset Telemetry",
+        "primary": false
+      }
+    ]
+  },
+  "declarative": {
+    "stream_filter": {
+      "strip_think_tags": false,
+      "guard_empty_reply": true
+    },
+    "health_observer": {
+      "enabled": true,
+      "consecutive_failures_degraded": 3,
+      "slow_ttft_ms": 15000,
+      "degraded_ttl_secs": 600
+    }
+  }
+}

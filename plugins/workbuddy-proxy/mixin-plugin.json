@@ -1,0 +1,123 @@
+{
+  "schema_version": 1,
+  "id": "workbuddy-proxy",
+  "name": "WorkBuddy Proxy",
+  "version": "1.0.0",
+  "description": "WorkBuddy China (CodeBuddy) & International reverse-proxy provider with native Rust streaming, model discovery, and quota reporting.",
+  "description_zh": "WorkBuddy 国内版（CodeBuddy 套餐）与国际版反代 Provider：走 Rust 原生流式转发，支持 API Key / OAuth / 桌面端凭据、动态模型发现与原生额度卡片。",
+  "author": "Edward-lyz",
+  "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/workbuddy-proxy",
+  "kinds": ["provider"],
+  "runtime": {
+    "kind": "node_stdio",
+    "entry": "index.mjs"
+  },
+  "capabilities": {
+    "provider": {
+      "provider_id": "workbuddy",
+      "display_name": "WorkBuddy",
+      "protocol": "openai_chat",
+      "base_url": "https://copilot.tencent.com/v2",
+      "api_path": "/chat/completions",
+      "fast_path_http": true,
+      "supports_quota": true,
+      "supports_auth_login": false,
+      "website_url": "https://www.workbuddy.cn/profile/keys"
+    }
+  },
+  "permissions": {
+    "net_hosts": [
+      "copilot.tencent.com",
+      "www.workbuddy.ai",
+      "www.workbuddy.cn"
+    ],
+    "secrets": "own_namespace",
+    "read_body": false,
+    "mutate_body": false,
+    "fs_data": true
+  },
+  "settings_schema": [
+    {
+      "key": "region",
+      "label": "Build Region",
+      "description": "cn = WorkBuddy China (copilot.tencent.com), intl = WorkBuddy AI (www.workbuddy.ai)",
+      "kind": "select",
+      "default": "cn",
+      "options": [
+        { "value": "cn", "label": "China (CodeBuddy / copilot.tencent.com)" },
+        { "value": "intl", "label": "International (www.workbuddy.ai)" }
+      ]
+    },
+    {
+      "key": "api_key",
+      "label": "API Key",
+      "description": "Personal or CLI API key from workbuddy.cn/profile/keys or workbuddy.ai/profile/keys.",
+      "kind": "secret",
+      "required": false,
+      "placeholder": "ck_... or pt_..."
+    },
+    {
+      "key": "access_token",
+      "label": "OAuth Access Token (Optional)",
+      "description": "Optional OAuth access token if using browser/account sign-in instead of API key.",
+      "kind": "secret",
+      "required": false,
+      "placeholder": "Bearer access token"
+    },
+    {
+      "key": "user_id",
+      "label": "User ID (Optional)",
+      "description": "Optional explicit X-User-Id; defaults to anonymous_<last8> for API keys.",
+      "kind": "text",
+      "required": false
+    },
+    {
+      "key": "enterprise_id",
+      "label": "Enterprise ID (Optional)",
+      "description": "Optional enterprise/team ID sent as X-Enterprise-Id and X-Tenant-Id.",
+      "kind": "text",
+      "required": false
+    },
+    {
+      "key": "enterprise_host",
+      "label": "Cloud Enterprise Host (Optional)",
+      "description": "Optional cloud enterprise domain (e.g. myorg.sso.copilot.tencent.com).",
+      "kind": "text",
+      "required": false
+    },
+    {
+      "key": "base_url_override",
+      "label": "Custom Base URL (Optional)",
+      "description": "Override upstream API base URL (must include /v2 or full base path).",
+      "kind": "text",
+      "required": false
+    },
+    {
+      "key": "use_desktop_auth",
+      "label": "Fallback to Local WorkBuddy Desktop Auth",
+      "description": "Read unencrypted WorkBuddy desktop sign-in file when no key/token is configured.",
+      "kind": "boolean",
+      "default": false
+    }
+  ],
+  "ui": {
+    "slots": ["quota_wall", "provider_badge", "plugin_detail"],
+    "actions": [
+      {
+        "id": "test_auth",
+        "label": "Test Auth & Endpoint",
+        "primary": true
+      },
+      {
+        "id": "refresh_models",
+        "label": "Refresh Models",
+        "primary": false
+      },
+      {
+        "id": "refresh_quota",
+        "label": "Refresh Quota",
+        "primary": false
+      }
+    ]
+  }
+}

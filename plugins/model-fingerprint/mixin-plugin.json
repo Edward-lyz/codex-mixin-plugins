@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "id": "model-fingerprint",
+  "name": "Model Fingerprint & Degradation Detector",
+  "version": "1.0.0",
+  "description": "Hybrid passive baseline monitor + salted active challenge probes to detect model substitution, silent quantization, and degradation with automatic failover integration.",
+  "description_zh": "模型指纹探测与降智检测：平时零成本跟踪速度/思考占比/模型名漂移，按需发起加盐轻量挑战探针计算指纹分并保留证据，确认异常自动联动路由切走流量。",
+  "author": "Edward-lyz",
+  "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/model-fingerprint",
+  "kinds": ["observer", "probe"],
+  "runtime": {
+    "kind": "node_stdio",
+    "entry": "index.mjs"
+  },
+  "capabilities": {
+    "hooks": ["on_turn_finished"],
+    "probe": {
+      "enabled": true,
+      "max_daily_probes": 30
+    }
+  },
+  "permissions": {
+    "net_hosts": [],
+    "secrets": "none",
+    "read_body": false,
+    "mutate_body": false,
+    "fs_data": true
+  },
+  "settings_schema": [
+    {
+      "key": "health_ttl_secs",
+      "label": "Health Signal TTL (seconds)",
+      "description": "How long a degraded/suspected signal stays active in failover routing before auto-expiring.",
+      "kind": "number",
+      "default": 1800
+    },
+    {
+      "key": "strict_model_match",
+      "label": "Flag Upstream Model ID Mismatch",
+      "description": "Raise suspected_substitution when upstream response reports a different model family than requested.",
+      "kind": "boolean",
+      "default": true
+    },
+    {
+      "key": "degraded_score_threshold",
+      "label": "Degraded Score Threshold (0-100)",
+      "description": "Probe score below this marks the model as degraded.",
+      "kind": "number",
+      "default": 75
+    },
+    {
+      "key": "substitution_score_threshold",
+      "label": "Suspected Substitution Threshold (0-100)",
+      "description": "Probe score below this marks the model as suspected_substitution.",
+      "kind": "number",
+      "default": 45
+    }
+  ],
+  "ui": {
+    "slots": ["dashboard_card", "plugin_detail"],
+    "actions": [
+      {
+        "id": "export_evidence",
+        "label": "Export Evidence JSON",
+        "primary": false
+      },
+      {
+        "id": "reset_baselines",
+        "label": "Reset Baselines",
+        "dangerous": true
+      }
+    ]
+  }
+}
