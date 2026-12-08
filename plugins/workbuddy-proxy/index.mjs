@@ -17,7 +17,7 @@ function loadState() {
       return JSON.parse(readFileSync(STATE_PATH, 'utf8'));
     }
   } catch {}
-  return { last_quota: null, last_models_count: null, last_checked_at: null };
+  return { last_models_count: null, last_checked_at: null };
 }
 
 function saveState(state) {
@@ -67,6 +67,9 @@ function readDesktopAuth(region) {
   const parsed = JSON.parse(raw);
   const accessToken = parsed.auth?.accessToken || parsed.accessToken || parsed.access_token || parsed.token;
   if (!accessToken) return null;
+  if (typeof accessToken !== 'string') {
+    throw new Error('WorkBuddy Desktop stores this sign-in encrypted. Configure a WorkBuddy OAuth access token for credits and check-in, or an API key for model requests.');
+  }
   return {
     mode: 'desktop_oauth',
     token: String(accessToken),
@@ -76,8 +79,8 @@ function readDesktopAuth(region) {
   };
 }
 
-function resolveCredentials(settings, secrets) {
-  const apiKey = String(secrets?.api_key || '').trim();
+function resolveCredentials(settings, secrets, { accountOnly = false } = {}) {
+  const apiKey = accountOnly ? '' : String(secrets?.api_key || '').trim();
   if (apiKey) {
     const tail = apiKey.slice(-8);
     const userId = String(settings?.user_id || '').trim() || `anonymous_${tail}`;
@@ -88,7 +91,7 @@ function resolveCredentials(settings, secrets) {
       enterpriseId: String(settings?.enterprise_id || '').trim() || null,
     };
   }
-  const accessToken = String(secrets?.access_token || '').trim();
+  const accessToken = String(secrets?.access_token || '').trim().replace(/^Bearer\s+/i, '');
   if (accessToken) {
     return {
       mode: 'oauth',
@@ -236,72 +239,116 @@ async function handleListModels({ settings, secrets }) {
   );
 }
 
-async function handleFetchQuota({ settings, secrets }) {
-  const state = loadState();
-  const creds = resolveCredentials(settings, secrets);
-  if (creds.mode === 'unconfigured') {
-    return {
-      windows: [{
-        quota_id: 'workbuddy_auth',
-        label: 'WorkBuddy Auth',
-        unit: null,
-        used: null,
-        limit: null,
-        remaining: null,
-        error: 'Credentials not configured',
-      }],
-    };
+async function meter(settings, creds, path) {
+  const origin = resolveBaseUrl(settings, creds).replace(/\/v2$/, '');
+  const response = await fetch(`${origin}${path}`, {
+    method: 'POST',
+    headers: { ...buildHeaders(creds, settings), 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: '{}',
+    redirect: 'error',
+    signal: AbortSignal.timeout(6000),
+  });
+  const body = await response.json().catch(() => null);
+  const code = Number(body?.code) || 0;
+  if (response.status === 401 || response.status === 403) {
+    throw Object.assign(new Error('WorkBuddy rejected the account sign-in. Check the OAuth token and user ID.'), { code });
   }
-  const baseUrl = resolveBaseUrl(settings, creds);
-  const headers = buildHeaders(creds, settings);
-  const origin = baseUrl.replace(/\/v2$/, '');
-  if (creds.mode !== 'api_key') for (const path of ['/billing/meter/get-user-resource-summary', '/billing/meter/get-enterprise-user-usage']) {
-    try {
-      const response = await fetch(`${origin}${path}`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json', Accept: 'application/json' }, body: '{}', signal: AbortSignal.timeout(6000) });
-      const body = await response.json();
-      if (response.ok && !body.code && body.data) {
-        const data = body.data;
-        const groups = (data.CreditGroups || []).filter((p) => p.CycleTotalCapacity != null && p.CycleTotalCapacity !== '');
-        const packages = groups.length ? groups : (data.Packages || []).filter((p) => p.CycleTotalCapacity != null && p.CycleTotalCapacity !== '');
-        const limit = packages.length ? packages.reduce((n, p) => n + Number(p.CycleTotalCapacity || 0), 0) : Number(data.limitNum || 0);
-        const used = packages.length ? packages.reduce((n, p) => n + Number(p.CycleUsedCapacity || 0), 0) : Number(data.credit || 0);
-        const windows = limit > 0 && Number.isFinite(used) ? [{ quota_id: 'workbuddy_credits', label: 'Credits', unit: 'credits', used, limit, remaining: Math.max(0, limit - used) }] : [];
-        if (windows.length > 0) {
-          state.last_quota = windows;
-          state.last_checked_at = new Date().toISOString();
-          saveState(state);
-          return { windows };
-        }
-      }
-    } catch {}
+  if (!response.ok || code || !body?.data) {
+    throw Object.assign(new Error(`WorkBuddy billing request failed (HTTP ${response.status}${code ? `, code ${code}` : ''}).`), { code });
   }
-  if (creds.mode === 'api_key') {
-    return {
-      windows: [{
-        quota_id: 'workbuddy_api_key',
-        label: 'WorkBuddy API Key',
-        unit: null,
-        used: null,
-        limit: null,
-        remaining: null,
-        error: 'WorkBuddy API keys do not expose remote credit balance; local usage is tracked in Mixin Usage.',
-      }],
-    };
-  }
+  return body.data;
+}
+
+function creditAmount(value) {
+  if ((typeof value !== 'number' && typeof value !== 'string') || String(value).trim() === '') return null;
+  const amount = Number(value);
+  return Number.isFinite(amount) && amount >= 0 ? amount : null;
+}
+
+function creditsWindow(id, label, limit, used, reset) {
+  const resetAt = typeof reset === 'string' && /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(reset)
+    ? Date.parse(reset.replace(' ', 'T') + '+08:00')
+    : typeof reset === 'string' ? Date.parse(reset) : NaN;
   return {
-    windows: [{
-      quota_id: 'workbuddy_credits',
-      label: 'WorkBuddy Credits',
-      unit: null,
-      used: null,
-      limit: null,
-      remaining: null,
-      error: 'Unable to fetch remote quota from WorkBuddy endpoint',
-    }],
+    quota_id: id, label, unit: 'credits', limit, used,
+    remaining: Math.max(0, limit - used),
+    reset_at: Number.isFinite(resetAt) ? Math.floor(resetAt / 1000) : null,
   };
 }
 
-function buildUiView(settings, secrets) {
+async function handleFetchQuota({ settings, secrets }) {
+  try {
+    const creds = resolveCredentials(settings, secrets, { accountOnly: true });
+    if (creds.mode === 'unconfigured') throw new Error('WorkBuddy account credits require OAuth or a readable desktop sign-in.');
+    const summary = await meter(settings, creds, '/billing/meter/get-user-resource-summary');
+    const packages = Array.isArray(summary.Packages) ? summary.Packages : [];
+    const groups = Array.isArray(summary.CreditGroups) ? summary.CreditGroups.filter((group) =>
+      creditAmount(group?.CycleTotalCapacity) !== null && creditAmount(group?.CycleUsedCapacity) !== null
+    ) : [];
+    const plan = { limit: 0, used: 0 };
+    const extra = { limit: 0, used: 0 };
+    const subscription = packages.find((pkg) => summary.SubscriptionPackageCode && pkg?.PackageCode === summary.SubscriptionPackageCode);
+    for (const row of groups.length ? groups : packages) {
+      const limit = creditAmount(row?.CycleTotalCapacity);
+      const used = creditAmount(row?.CycleUsedCapacity);
+      if (limit === null || used === null) continue;
+      const bucket = row.Kind === 'plan_base' || row === subscription || (!groups.length && !subscription) ? plan : extra;
+      bucket.limit += limit;
+      bucket.used += used;
+    }
+    const windows = [];
+    if (plan.limit > 0) windows.push(creditsWindow('workbuddy_credits', 'Plan credits', plan.limit, plan.used, subscription?.CycleEndTime));
+    if (extra.limit > 0) windows.push(creditsWindow('workbuddy_extra', 'Extra credits', extra.limit, extra.used));
+    const prepaid = packages.map((pkg) => creditAmount(pkg?.CycleTotalCapacity) === null ? creditAmount(pkg?.CycleRemainCapacity) : null)
+      .filter((value) => value !== null);
+    if (prepaid.length) {
+      windows.push({ quota_id: 'workbuddy_prepaid', label: 'Prepaid credits', unit: 'credits', remaining: prepaid.reduce((sum, value) => sum + value, 0) });
+    }
+    if (!windows.length) {
+      try {
+        const usage = await meter(settings, creds, '/billing/meter/get-enterprise-user-usage');
+        const limit = creditAmount(usage.limitNum);
+        const used = creditAmount(usage.credit);
+        if (limit > 0 && used !== null) windows.push(creditsWindow('workbuddy_enterprise', 'Enterprise credits', limit, used, usage.cycleResetTime));
+      } catch (error) {
+        if (creds.enterpriseId || error.code !== 10001) throw error;
+      }
+    }
+    if (!windows.length) throw new Error('WorkBuddy returned no credit allowance for this account.');
+    return { windows };
+  } catch (error) {
+    return { windows: [{ quota_id: 'workbuddy_credits', label: 'WorkBuddy credits', error: error.message }] };
+  }
+}
+
+async function checkIn(settings, secrets, claim = false) {
+  try {
+    const creds = resolveCredentials(settings, secrets, { accountOnly: true });
+    if (settings?.region === 'intl' || creds.enterpriseId) {
+      return { outcome: 'unsupported', message: 'Daily check-in is available for personal WorkBuddy China accounts.' };
+    }
+    if (!['oauth', 'desktop_oauth'].includes(creds.mode)) {
+      return { outcome: 'unsupported', message: 'Daily check-in requires a WorkBuddy account sign-in.' };
+    }
+    const status = await meter(settings, creds, '/v2/billing/meter/checkin-activity-status');
+    if (!status.active) return { outcome: 'inactive', message: 'No daily check-in campaign is active.' };
+    if (status.today_checked_in ?? status.todayCheckedIn) {
+      const credit = creditAmount(status.today_credit ?? status.daily_credit);
+      return { outcome: 'done', credit, message: credit ? `Already checked in today (+${credit} credits).` : 'Already checked in today.' };
+    }
+    if (!claim) return { outcome: 'ready', message: 'Available today (Beijing time).' };
+    const receipt = await meter(settings, creds, '/v2/billing/meter/daily-checkin');
+    const credit = creditAmount(receipt.credit);
+    return { outcome: 'claimed', credit, message: credit ? `Checked in (+${credit} credits).` : 'Checked in.' };
+  } catch (error) {
+    if (error.code === 1001) return { outcome: 'done', message: 'Already checked in today.' };
+    if (error.code === 1002) return { outcome: 'unsupported', message: 'WorkBuddy says this account is ineligible for daily check-in.' };
+    if (error.code === 1003 || error.code === 10001) return { outcome: 'inactive', message: 'No daily check-in campaign is active.' };
+    return { outcome: 'failed', message: error.message };
+  }
+}
+
+function buildUiView(settings, secrets, windows = [], daily) {
   const state = loadState();
   let creds;
   let authError = null;
@@ -311,7 +358,18 @@ function buildUiView(settings, secrets) {
     creds = { mode: 'error' };
     authError = err.message;
   }
-  const baseUrl = resolveBaseUrl(settings);
+  const baseUrl = resolveBaseUrl(settings, creds);
+  let account = creds;
+  if (creds.mode === 'api_key') {
+    try {
+      account = resolveCredentials(settings, secrets, { accountOnly: true });
+    } catch {
+      account = { mode: 'error' };
+    }
+  }
+  const accountLabel = account.mode === 'oauth' ? 'OAuth token' :
+    account.mode === 'desktop_oauth' ? 'Desktop sign-in' :
+    account.mode === 'error' ? 'Sign-in unavailable' : 'Not configured';
   const authLabel =
     creds.mode === 'api_key' ? 'API Key' :
     creds.mode === 'oauth' ? 'OAuth Token' :
@@ -323,8 +381,8 @@ function buildUiView(settings, secrets) {
     {
       type: 'summary_cards',
       cards: [
-        { label: 'Auth Mode', value: authLabel, sublabel: settings?.region === 'intl' ? 'International' : 'China (CodeBuddy)', tone: authTone },
-        { label: 'Fast-Path Rust HTTP', value: 'Active', sublabel: 'Zero JS on SSE stream', tone: 'primary' },
+        { label: 'Inference auth', value: authLabel, sublabel: settings?.region === 'intl' ? 'International' : 'China (CodeBuddy)', tone: authTone },
+        { label: 'Account auth', value: accountLabel, sublabel: 'Credits and daily check-in', tone: ['oauth', 'desktop_oauth'].includes(account.mode) ? 'neutral' : 'warning' },
         {
           label: 'Catalog Models',
           value: state.last_models_count ? String(state.last_models_count) : 'Not synced',
@@ -340,33 +398,43 @@ function buildUiView(settings, secrets) {
       title: 'Endpoint Configuration',
       items: [
         { key: 'Upstream API', value: `${baseUrl}/chat/completions` },
-        { key: 'Enterprise ID', value: settings?.enterprise_id || 'Personal account' },
-        { key: 'User Header', value: creds.mode === 'api_key' ? 'Derived from API key' : (creds.userId || 'Not set') },
       ],
     },
   ];
   if (authError) {
     blocks.unshift({ type: 'notice', title: 'Credential Notice', message: authError, tone: 'danger' });
   }
-  if (Array.isArray(state.last_quota) && state.last_quota.length > 0) {
+  if (daily && !authError) {
+    blocks.unshift({
+      type: 'notice', title: 'Daily check-in', message: daily.message,
+      tone: ['claimed', 'done'].includes(daily.outcome) ? 'success' : daily.outcome === 'failed' ? 'warning' : 'neutral',
+    });
+  }
+  const measured = windows.filter((window) => window.limit > 0);
+  if (measured.length) {
     blocks.push({
       type: 'progress_list',
       title: 'WorkBuddy Quota',
-      items: state.last_quota.map((w) => {
-        const ratio = w.limit && w.limit > 0 && typeof w.remaining === 'number'
-          ? Math.max(0, Math.min(1, w.remaining / w.limit))
-          : 0;
-        const valText = w.limit != null && w.remaining != null
-          ? `${w.remaining} / ${w.limit} ${w.unit || ''}`.trim()
-          : (w.error || 'Unknown');
+      items: measured.map((w) => {
+        const ratio = Math.max(0, Math.min(1, w.remaining / w.limit));
         return {
           label: w.label,
-          value_text: valText,
+          value_text: `${w.remaining.toLocaleString()} / ${w.limit.toLocaleString()} credits left`,
+          detail: w.reset_at ? `Resets ${new Date(w.reset_at * 1000).toLocaleString()}` : undefined,
           ratio,
           tone: ratio <= 0.15 ? 'danger' : ratio <= 0.35 ? 'warning' : 'success',
         };
       }),
     });
+  }
+  const prepaid = windows.filter((window) => window.limit == null && window.remaining != null);
+  if (prepaid.length) {
+    blocks.push({ type: 'key_values', title: 'Credit balances', items: prepaid.map((window) =>
+      ({ key: window.label, value: `${window.remaining.toLocaleString()} credits` })) });
+  }
+  const quotaError = windows.find((window) => window.error)?.error;
+  if (quotaError && !authError) {
+    blocks.push({ type: 'notice', title: 'Credit balance unavailable', message: quotaError, tone: 'warning' });
   }
   return {
     plugin_id: 'workbuddy-proxy',
@@ -382,30 +450,49 @@ function buildUiView(settings, secrets) {
 
 async function handleAction({ settings, secrets, payload }) {
   const actionId = payload?.action_id;
+  if (actionId === 'daily_checkin' || actionId === 'refresh_quota') {
+    const params = { settings, secrets };
+    const daily = await checkIn(settings, secrets, actionId === 'daily_checkin');
+    const { windows } = await handleFetchQuota(params);
+    const error = windows.find((window) => window.error)?.error;
+    return {
+      plugin_id: 'workbuddy-proxy', action_id: actionId,
+      ok: actionId === 'daily_checkin' ? ['claimed', 'done'].includes(daily.outcome) : !error,
+      message: actionId === 'daily_checkin' ? daily.message : error || 'WorkBuddy credits refreshed.',
+      data: { windows, checkin: daily },
+      view: buildUiView(settings, secrets, windows, daily),
+    };
+  }
   if (actionId === 'test_auth') {
-    const creds = resolveCredentials(settings, secrets);
-    if (creds.mode === 'unconfigured') {
-      return {
-        plugin_id: 'workbuddy-proxy',
-        action_id: actionId,
-        ok: false,
-        message: 'No WorkBuddy credentials configured yet.',
-        view: buildUiView(settings, secrets),
-      };
-    }
-    const baseUrl = resolveBaseUrl(settings, creds);
-    let response;
+    let error;
+    let message = 'WorkBuddy accepted the account sign-in.';
     try {
-      response = await fetchJson(`${baseUrl.replace(/\/v2$/, '')}/v3/config`, buildHeaders(creds, settings), 6000);
-    } catch {
-      return { plugin_id: 'workbuddy-proxy', action_id: actionId, ok: false, message: 'Could not reach the WorkBuddy configuration endpoint.', view: buildUiView(settings, secrets) };
+      const creds = resolveCredentials(settings, secrets);
+      if (creds.mode === 'unconfigured') throw new Error('No WorkBuddy credentials configured yet.');
+      if (creds.mode === 'api_key') {
+        if (String(secrets?.access_token || '').trim()) {
+          const account = resolveCredentials(settings, secrets, { accountOnly: true });
+          await meter(settings, account, '/billing/meter/get-user-resource-summary');
+        }
+        const baseUrl = resolveBaseUrl(settings, creds);
+        const response = await fetchJson(`${baseUrl}/models`, buildHeaders(creds, settings), 6000);
+        if (!response.ok || !parseRemoteModels(response.body).length) {
+          throw new Error(`WorkBuddy did not validate this key through /models (HTTP ${response.status}). Some keys allow inference only.`);
+        }
+        message = String(secrets?.access_token || '').trim()
+          ? 'WorkBuddy accepted the account sign-in and API key.'
+          : 'WorkBuddy accepted the inference API key.';
+      } else {
+        await meter(settings, creds, '/billing/meter/get-user-resource-summary');
+      }
+    } catch (failure) {
+      error = failure.message;
     }
-    const ok = response.ok && !response.body?.code;
     return {
       plugin_id: 'workbuddy-proxy',
       action_id: actionId,
-      ok,
-      message: ok ? 'WorkBuddy accepted the credentials.' : `WorkBuddy configuration check failed (HTTP ${response.status}).`,
+      ok: !error,
+      message: error || message,
       view: buildUiView(settings, secrets),
     };
   }
@@ -420,17 +507,6 @@ async function handleAction({ settings, secrets, payload }) {
       view: buildUiView(settings, secrets),
     };
   }
-  if (actionId === 'refresh_quota') {
-    const res = await handleFetchQuota({ settings, secrets });
-    return {
-      plugin_id: 'workbuddy-proxy',
-      action_id: actionId,
-      ok: true,
-      message: `Fetched ${res.windows.length} quota window(s).`,
-      data: res,
-      view: buildUiView(settings, secrets),
-    };
-  }
   throw new Error(`Unknown action: ${actionId}`);
 }
 
@@ -438,7 +514,14 @@ const handlers = {
   'provider.prepare_request': handlePrepareRequest,
   'provider.list_models': handleListModels,
   'provider.fetch_quota': handleFetchQuota,
-  'ui.render': async ({ settings, secrets }) => buildUiView(settings, secrets),
+  'ui.render': async (params) => {
+    if (params.payload?.slot === 'provider_badge') return buildUiView(params.settings, params.secrets);
+    const [{ windows }, daily] = await Promise.all([
+      handleFetchQuota(params),
+      checkIn(params.settings, params.secrets),
+    ]);
+    return buildUiView(params.settings, params.secrets, windows, daily);
+  },
   'action.run': handleAction,
 };
 

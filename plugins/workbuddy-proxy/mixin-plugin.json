@@ -2,7 +2,7 @@
   "schema_version": 1,
   "id": "workbuddy-proxy",
   "name": "WorkBuddy Proxy",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "description": "WorkBuddy China (CodeBuddy) & International reverse-proxy provider with native Rust streaming, model discovery, and quota reporting.",
   "description_zh": "WorkBuddy 国内版（CodeBuddy 套餐）与国际版反代 Provider：走 Rust 原生流式转发，支持 API Key / OAuth 令牌、动态模型发现与原生额度卡片。",
   "author": "Edward-lyz",
@@ -110,15 +110,19 @@
   ],
   "ui": {
     "slots": [
-      "quota_wall",
       "provider_badge",
       "plugin_detail"
     ],
     "actions": [
       {
+        "id": "daily_checkin",
+        "label": "Daily Check-in",
+        "primary": true
+      },
+      {
         "id": "test_auth",
         "label": "Test Auth & Endpoint",
-        "primary": true
+        "primary": false
       },
       {
         "id": "refresh_models",

@@ -1,14 +1,14 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-08T03:08:26Z",
+  "updated_at": "2026-12-08T03:44:01Z",
   "repository": "https://github.com/Edward-lyz/codex-mixin-plugins",
   "plugins": [
     {
       "id": "model-fingerprint",
       "name": "Model Fingerprint & Degradation Detector",
-      "version": "1.0.0",
-      "description": "Hybrid passive baseline monitor + salted active challenge probes to detect model substitution, silent quantization, and degradation with automatic failover integration.",
-      "description_zh": "模型指纹探测与降智检测：平时零成本跟踪速度/思考占比/模型名漂移，按需发起加盐轻量挑战探针计算指纹分并保留证据，确认异常自动联动路由切走流量。",
+      "version": "1.1.0",
+      "description": "Local ModelTrace v6 attribution for GPT and Claude, with evidence history and passive traffic monitoring.",
+      "description_zh": "用开源 ModelTrace v6 在本地对 GPT 和 Claude 做主动归因，保留探测证据及被动流量基线。",
       "author": "Edward-lyz",
       "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/model-fingerprint",
       "kinds": [
@@ -16,8 +16,8 @@
         "probe"
       ],
       "runtime": "node_stdio",
-      "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/model-fingerprint-1.0.0.tar.gz",
-      "sha256": "b2f3b87720ad6ee0353e2ffae82badd8e6d5d3051c05270fe56e7f023596f328"
+      "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/model-fingerprint-1.1.0.tar.gz",
+      "sha256": "c827c9fdc9832d897e95fc21b0f473f3e41a02afbcb50d0f730ec5b2d22379e0"
     },
     {
       "id": "model-health-observer",
@@ -53,7 +53,7 @@
     {
       "id": "workbuddy-proxy",
       "name": "WorkBuddy Proxy",
-      "version": "1.0.2",
+      "version": "1.1.0",
       "description": "WorkBuddy China (CodeBuddy) & International reverse-proxy provider with native Rust streaming, model discovery, and quota reporting.",
       "description_zh": "WorkBuddy 国内版（CodeBuddy 套餐）与国际版反代 Provider：走 Rust 原生流式转发，支持 API Key / OAuth 令牌、动态模型发现与原生额度卡片。",
       "author": "Edward-lyz",
@@ -62,8 +62,8 @@
         "provider"
       ],
       "runtime": "node_stdio",
-      "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/workbuddy-proxy-1.0.2.tar.gz",
-      "sha256": "f0a6365697464a4ea864cecc603459d807b7312d88cc077e8b37fe4fd7790b92"
+      "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/workbuddy-proxy-1.1.0.tar.gz",
+      "sha256": "527b6c14dd7c8da7e578f79723f0d197d164d91e232cd1c6fa44a28b2d2f9477"
     }
   ]
 }

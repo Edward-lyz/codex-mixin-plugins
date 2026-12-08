@@ -1,11 +1,17 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { webcrypto } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { generateChallenges } from './vendor/modeltrace/challenge-browser.mjs';
+import { analyzeGlobalOutputs, parseNumbers } from './vendor/modeltrace/fingerprint-core.mjs';
 
+globalThis.crypto ??= webcrypto;
 const DATA_DIR = process.env.MIXIN_PLUGIN_DATA_DIR || '.';
 const DB_PATH = join(DATA_DIR, 'fingerprint-db.json');
 const MAX_EVIDENCE = 100;
+const MODELTRACE_REVISION = '09a0ae5009d943aa6cb5dd3c914b83b7e70826ac';
+const MODELTRACE_BANK = new URL('./vendor/modeltrace/unified_bank.json', import.meta.url);
+let modelTraceBank;
 
 function loadDb() {
   try {
@@ -116,7 +122,7 @@ function handleTurnFinished({ settings, payload }) {
       model_id: turn.upstream_model_id,
       status,
       confidence,
-      summary: `Passive fingerprint anomaly: ${signals.join(', ')}`,
+    summary: `Passive traffic anomaly: ${signals.join(', ')}`,
       fingerprint_score: null,
       signals,
       updated_at_ms: now,
@@ -125,169 +131,59 @@ function handleTurnFinished({ settings, payload }) {
   };
 }
 
-function handleProbePlan({ payload }) {
-  const db = loadDb();
-  const key = targetKey(payload.provider_id, payload.model_id);
-  const salt = randomBytes(3).toString('hex');
-  const a = 37 + (parseInt(salt.slice(0, 2), 16) % 41);
-  const b = 19 + (parseInt(salt.slice(2, 4), 16) % 37);
-  const product = a * b;
-  const parity = product % 2 === 0 ? 'even' : 'odd';
-  const expectedTrace = ((a + 7) * 3) - (b % 5);
-
-  db.pending_salts[key] = { salt, a, b, product, parity, expectedTrace };
-  saveDb(db);
-
+function handleProbePlan() {
   return {
-    challenges: [
-      {
-        id: 'strict_json_math',
-        system: 'Return ONLY raw compact JSON with no markdown code fences and no extra prose.',
-        prompt: `Compute ${a} * ${b}. Return JSON with exact keys {"salt":"${salt}","product":<int>,"parity":"odd"|"even"}.`,
-        max_tokens: 120,
-        temperature: 0,
-      },
-      {
-        id: 'code_trace_trap',
-        system: 'Output ONLY the final integer value and nothing else.',
-        prompt: `Trace carefully:\nlet x = ${a};\nx = x + 7;\nlet y = ${b} % 5;\nlet z = (x * 3) - y;\nPrint z:`,
-        max_tokens: 48,
-        temperature: 0,
-      },
-      {
-        id: 'boundary_format_check',
-        system: 'Follow every constraint literally.',
-        prompt: `Write exactly 2 lines. Line 1 must equal "TOKEN:${salt}". Line 2 must be a 4-word English sentence containing NO letter "e" or "E".`,
-        max_tokens: 96,
-        temperature: 0,
-      },
-    ],
+    challenges: generateChallenges().map(({ id, expected_count, prompt }) => ({
+      id: `${expected_count}:${id}`,
+      prompt,
+      max_tokens: 4096,
+    })),
   };
 }
 
-function extractFirstJson(text) {
-  const trimmed = String(text || '').trim();
-  try { return JSON.parse(trimmed); } catch {}
-  const start = trimmed.indexOf('{');
-  const end = trimmed.lastIndexOf('}');
-  if (start >= 0 && end > start) {
-    try { return JSON.parse(trimmed.slice(start, end + 1)); } catch {}
-  }
-  return null;
-}
-
-function scoreProbe(plan, observations, requestedModel, strictMatch) {
-  const signals = [];
-  let score = 0;
-  let reportedModel = null;
-  const fingerprintParts = [];
-
-  for (const obs of observations) {
-    if (obs.reported_model && !reportedModel) reportedModel = obs.reported_model;
-    if (!obs.ok) {
-      signals.push(`${obs.challenge_id}:failed(${obs.error || obs.http_status})`);
-      continue;
-    }
-    const text = String(obs.output_text || '').trim();
-    fingerprintParts.push(`${obs.challenge_id}:${text.length}:${obs.finish_reason || ''}:${obs.reported_model || ''}`);
-
-    if (obs.challenge_id === 'strict_json_math') {
-      const hasFence = text.includes('```');
-      const parsed = extractFirstJson(text);
-      if (parsed && Number(parsed.product) === plan.product && parsed.parity === plan.parity && parsed.salt === plan.salt) {
-        score += hasFence ? 30 : 40;
-        if (hasFence) signals.push('json_wrapped_in_fence');
-      } else {
-        signals.push(`json_math_mismatch(got=${text.slice(0, 60)})`);
-      }
-    } else if (obs.challenge_id === 'code_trace_trap') {
-      const match = text.match(/-?\d+/);
-      if (match && Number(match[0]) === plan.expectedTrace) {
-        score += text === String(plan.expectedTrace) ? 35 : 28;
-      } else {
-        signals.push(`trace_wrong(expected=${plan.expectedTrace},got=${text.slice(0, 32)})`);
-      }
-    } else if (obs.challenge_id === 'boundary_format_check') {
-      const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-      let part = 0;
-      if (lines.length === 2) part += 8; else signals.push(`line_count=${lines.length}`);
-      if (lines[0] === `TOKEN:${plan.salt}`) part += 7; else signals.push('token_line_mismatch');
-      if (lines[1]) {
-        const words = lines[1].split(/\s+/).filter(Boolean);
-        if (words.length === 4) part += 5; else signals.push(`word_count=${words.length}`);
-        if (!/[eE]/.test(lines[1])) part += 5; else signals.push('forbidden_letter_e');
-      }
-      score += part;
-    }
-  }
-
-  let mismatch = false;
-  if (strictMatch && familyMismatch(requestedModel, reportedModel)) {
-    mismatch = true;
-    score = Math.min(score, 35);
-    signals.push(`reported_model_mismatch:${reportedModel}`);
-  }
-
-  const fpHash = 'fp:' + createHash('sha256').update(fingerprintParts.join('|')).digest('hex').slice(0, 12);
-  return { score, reportedModel, fpHash, signals, mismatch };
-}
-
-function handleProbeAnalyze({ settings, payload }) {
+function handleProbeAnalyze({ payload }) {
   const db = loadDb();
-  const key = targetKey(payload.provider_id, payload.model_id);
-  const plan = db.pending_salts[key] || { salt: '', product: 0, parity: 'even', expectedTrace: 0 };
-  delete db.pending_salts[key];
-
-  const strictMatch = settings?.strict_model_match !== false;
-  const degradedCutoff = Number(settings?.degraded_score_threshold ?? 75);
-  const subCutoff = Number(settings?.substitution_score_threshold ?? 45);
-  const { score, reportedModel, fpHash, signals, mismatch } = scoreProbe(
-    plan,
-    payload.observations || [],
-    payload.model_id,
-    strictMatch,
+  const outputs = (payload.observations || []).filter((obs) =>
+    obs.ok && !['length', 'max_tokens', 'MAX_TOKENS', 'incomplete', 'content_filter', 'SAFETY'].includes(obs.finish_reason)
+  ).map((obs) => ({
+    expected_count: Number(obs.challenge_id.split(':', 1)[0]),
+    text: obs.output_text || '',
+  }));
+  const usable = outputs.filter(({ expected_count, text }) =>
+    parseNumbers(text).length >= Math.max(80, Math.ceil(expected_count * 0.55))
   );
-
-  let status = 'healthy';
-  if (mismatch || score < subCutoff) {
-    status = 'suspected_substitution';
-  } else if (score < degradedCutoff) {
-    status = 'degraded';
-  }
-
-  const now = payload.timestamp_ms || Date.now();
-  const ttlMs = Number(settings?.health_ttl_secs || 1800) * 1000;
-  const summary =
-    status === 'healthy'
-      ? `Fingerprint verified (${fpHash}, score ${score}/100)`
-      : `Probe score ${score}/100 (${fpHash}): ${signals.join('; ') || 'capability drop'}`;
+  const result = usable.length === 3
+    ? analyzeGlobalOutputs(usable, modelTraceBank ??= JSON.parse(readFileSync(MODELTRACE_BANK, 'utf8')))
+    : null;
+  const expected = String(payload.model_id).toLowerCase();
+  const covered = result?.results.some(({ model }) => model === expected);
+  const attributed = result?.accepted_model ?? null;
+  const status = !attributed ? 'inconclusive' : !covered ? 'attributed' :
+    attributed === expected ? 'match' : 'different_candidate';
+  const summary = !result
+    ? `ModelTrace needs three usable responses (${usable.length}/3 received).`
+    : !attributed
+      ? `ModelTrace declined attribution: ${result.reject_reason_zh || result.reject_reason || 'confidence below threshold'}.`
+      : `ModelTrace attributed ${attributed} (${(result.probability * 100).toFixed(1)}% model probability).`;
 
   const evidenceItem = {
-    timestamp_ms: now,
+    timestamp_ms: payload.timestamp_ms || Date.now(),
     provider_id: payload.provider_id,
     model_id: payload.model_id,
-    reported_model: reportedModel,
+    reported_model: (payload.observations || []).find(({ reported_model }) => reported_model)?.reported_model ?? null,
     status,
-    score,
-    fingerprint: fpHash,
-    signals,
+    method: 'ModelTrace v6',
+    bank_revision: MODELTRACE_REVISION,
+    attributed_model: attributed,
+    probability: result?.probability ?? null,
+    unknown_probability: result?.unknown_probability ?? null,
+    usable_responses: usable.length,
+    reject_reason: result?.reject_reason ?? null,
+    candidates: result?.results.slice(0, 3).map(({ model, probability }) => ({ model, probability })) ?? [],
   };
   db.evidence.unshift(evidenceItem);
   db.evidence = db.evidence.slice(0, MAX_EVIDENCE);
   saveDb(db);
-
-  const healthRecord = {
-    plugin_id: 'model-fingerprint',
-    provider_id: payload.provider_id,
-    model_id: payload.model_id,
-    status,
-    confidence: mismatch ? 0.95 : 0.85,
-    summary,
-    fingerprint_score: score,
-    signals,
-    updated_at_ms: now,
-    expires_at_ms: now + ttlMs,
-  };
 
   return {
     plugin_id: 'model-fingerprint',
@@ -296,15 +192,14 @@ function handleProbeAnalyze({ settings, payload }) {
     message: summary,
     data: evidenceItem,
     view: buildUiView(db, payload.budget_used || 0, payload.budget_limit || 30),
-    health_updates: [healthRecord],
+    health_updates: [],
   };
 }
 
 function buildUiView(db, budgetUsed, budgetLimit) {
   const baselines = Object.values(db.baselines || {});
   const evidence = db.evidence || [];
-  const suspects = evidence.filter((e) => e.status === 'suspected_substitution').length;
-  const degraded = evidence.filter((e) => e.status === 'degraded').length;
+  const attributed = evidence.filter((entry) => entry.attributed_model).length;
 
   const blocks = [
     {
@@ -312,7 +207,7 @@ function buildUiView(db, budgetUsed, budgetLimit) {
       cards: [
         { label: 'Tracked Models', value: String(baselines.length), sublabel: 'Passive zero-cost', tone: 'primary' },
         { label: 'Probe Evidence', value: String(evidence.length), sublabel: `${budgetUsed}/${budgetLimit} daily budget`, tone: 'neutral' },
-        { label: 'Suspected / Degraded', value: `${suspects} / ${degraded}`, sublabel: 'Feeds failover routing', tone: suspects > 0 ? 'danger' : degraded > 0 ? 'warning' : 'success' },
+        { label: 'ModelTrace attributions', value: String(attributed), sublabel: 'GPT / Claude reference bank', tone: 'neutral' },
       ],
     },
   ];
@@ -321,21 +216,21 @@ function buildUiView(db, budgetUsed, budgetLimit) {
     blocks.push({
       type: 'table',
       title: 'Recent Fingerprint Probes',
-      columns: ['Target', 'Verdict', 'Score', 'Fingerprint', 'Reported Model', 'Signals'],
+      columns: ['Target', 'Result', 'Attribution', 'Probability', 'Usable responses', 'Method'],
       rows: evidence.slice(0, 12).map((e) => [
         `${e.provider_id}/${e.model_id}`,
         e.status,
-        `${e.score}/100`,
-        e.fingerprint,
-        e.reported_model || '-',
-        (e.signals || []).join(', ') || 'all passed',
+        e.attributed_model || '-',
+        e.probability == null ? '-' : `${(e.probability * 100).toFixed(1)}%`,
+        e.usable_responses == null ? '-' : `${e.usable_responses}/3`,
+        e.method || 'Legacy probe',
       ]),
     });
   } else {
     blocks.push({
       type: 'notice',
       title: 'Ready to Probe',
-      message: 'Pick any enabled model below to run a 3-challenge salted fingerprint check. Passive traffic is also monitored automatically.',
+      message: 'Run three ModelTrace v6 challenges against a selected model. The reference bank covers GPT and Claude and can decline attribution.',
       tone: 'primary',
     });
   }
@@ -359,10 +254,10 @@ function buildUiView(db, budgetUsed, budgetLimit) {
   return {
     plugin_id: 'model-fingerprint',
     title: 'Model Fingerprint & Degradation Detector',
-    subtitle: 'Passive zero-token baseline tracking + budgeted active challenge probes',
+    subtitle: 'Local ModelTrace v6 attribution and passive traffic monitoring',
     badges: [
       { label: `${evidence.length} probes`, tone: 'primary' },
-      { label: suspects > 0 ? `${suspects} suspected` : 'No substitution', tone: suspects > 0 ? 'danger' : 'success' },
+      { label: 'ModelTrace v6', tone: 'neutral' },
     ],
     blocks,
   };
