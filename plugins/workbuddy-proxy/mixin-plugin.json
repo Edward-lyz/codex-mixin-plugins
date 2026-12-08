@@ -2,7 +2,7 @@
   "schema_version": 1,
   "id": "workbuddy-proxy",
   "name": "WorkBuddy Proxy",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "WorkBuddy China (CodeBuddy) & International reverse-proxy provider with native Rust streaming, model discovery, and quota reporting.",
   "description_zh": "WorkBuddy 国内版（CodeBuddy 套餐）与国际版反代 Provider：走 Rust 原生流式转发，支持 API Key / OAuth 令牌、动态模型发现与原生额度卡片。",
   "author": "Edward-lyz",
@@ -67,7 +67,7 @@
     {
       "key": "access_token",
       "label": "OAuth Access Token (Optional)",
-      "description": "Optional OAuth access token if using browser/account sign-in instead of API key.",
+      "description": "For manually configured OAuth credentials. Browser Sign-in stores its own account session.",
       "kind": "secret",
       "required": false,
       "placeholder": "Bearer access token"
@@ -102,8 +102,8 @@
     },
     {
       "key": "use_desktop_auth",
-      "label": "Fallback to Local WorkBuddy Desktop Auth",
-      "description": "Read unencrypted WorkBuddy desktop sign-in file when no key/token is configured.",
+      "label": "Reuse Local WorkBuddy Sign-in",
+      "description": "Use a readable session from the WorkBuddy desktop app when no other account credentials are configured. For encrypted sessions, use Browser Sign-in.",
       "kind": "boolean",
       "default": true
     }
@@ -115,9 +115,15 @@
     ],
     "actions": [
       {
+        "id": "browser_login",
+        "label": "Browser Sign-in",
+        "description": "Authorize your WorkBuddy account in the browser. This works with your existing web login and enables credits and check-in.",
+        "primary": true
+      },
+      {
         "id": "daily_checkin",
         "label": "Daily Check-in",
-        "primary": true
+        "primary": false
       },
       {
         "id": "test_auth",

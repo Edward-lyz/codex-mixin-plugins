@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { beginBrowserAuth, completeBrowserAuth, refreshBrowserAuth } from './browser-auth.mjs';
 
 const DATA_DIR = process.env.MIXIN_PLUGIN_DATA_DIR || '.';
 const STATE_PATH = join(DATA_DIR, 'workbuddy-state.json');
@@ -28,7 +29,8 @@ function saveState(state) {
 
 function resolveBaseUrl(settings, creds) {
   const override = String(settings?.base_url_override || '').trim().replace(/\/+$/, '');
-  if (override) {
+  // Browser OAuth is for WorkBuddy's official endpoints only.
+  if (override && creds?.mode !== 'browser_oauth') {
     // The override carries the same Authorization header as the real endpoint,
     // so it may never be plain HTTP.
     if (!/^https:\/\//i.test(override)) {
@@ -36,7 +38,7 @@ function resolveBaseUrl(settings, creds) {
     }
     return override;
   }
-  const host = String(settings?.enterprise_host || creds?.domain || '').trim().toLowerCase();
+  const host = String(creds?.mode === 'browser_oauth' ? creds.domain : settings?.enterprise_host || creds?.domain || '').trim().toLowerCase();
   if (creds?.mode !== 'api_key' && /^(?!tencent\.sso\.)([a-z0-9-]+\.sso\.copilot\.tencent\.com|[a-z0-9-]+\.copilot\.qq\.com|[a-z0-9-]+\.sso\.codebuddy\.cn)$/.test(host)) {
     return `https://${host}/v2`;
   }
@@ -62,13 +64,17 @@ function readDesktopAuth(region) {
   if (!existsSync(file)) return null;
   const raw = readFileSync(file, 'utf8').trim();
   if (!raw.startsWith('{')) {
-    throw new Error('WorkBuddy desktop auth file appears encrypted (v5.6+); configure an API Key or OAuth Access Token instead.');
+    throw new Error('WorkBuddy Desktop encrypts its sign-in. Use Browser Sign-in to connect the account.');
   }
   const parsed = JSON.parse(raw);
   const accessToken = parsed.auth?.accessToken || parsed.accessToken || parsed.access_token || parsed.token;
   if (!accessToken) return null;
   if (typeof accessToken !== 'string') {
-    throw new Error('WorkBuddy Desktop stores this sign-in encrypted. Configure a WorkBuddy OAuth access token for credits and check-in, or an API key for model requests.');
+    throw new Error('WorkBuddy Desktop encrypts its sign-in. Use Browser Sign-in to connect the account.');
+  }
+  const expiresAt = Number(parsed.auth?.expiresAt || parsed.expiresAt);
+  if (expiresAt > 0 && expiresAt <= Date.now()) {
+    throw new Error('The local WorkBuddy session has expired. Sign in to WorkBuddy Desktop again or use Browser Sign-in.');
   }
   return {
     mode: 'desktop_oauth',
@@ -78,6 +84,8 @@ function readDesktopAuth(region) {
     domain: parsed.auth?.domain || null,
   };
 }
+
+const ACCOUNT_AUTH = ['oauth', 'desktop_oauth', 'browser_oauth'];
 
 function resolveCredentials(settings, secrets, { accountOnly = false } = {}) {
   const apiKey = accountOnly ? '' : String(secrets?.api_key || '').trim();
@@ -89,6 +97,18 @@ function resolveCredentials(settings, secrets, { accountOnly = false } = {}) {
       apiKey,
       userId,
       enterpriseId: String(settings?.enterprise_id || '').trim() || null,
+    };
+  }
+  const region = settings?.region === 'intl' ? 'intl' : 'cn';
+  const stored = secrets?.[`browser_session_${region}`];
+  if (stored) {
+    const session = JSON.parse(stored);
+    if (session.expiresAt > 0 && session.expiresAt <= Date.now()) {
+      throw new Error('The WorkBuddy browser session has expired. Use Browser Sign-in to renew it.');
+    }
+    return {
+      mode: 'browser_oauth', token: session.accessToken, userId: session.userId,
+      enterpriseId: session.enterpriseId, domain: session.domain, expiresAt: session.expiresAt,
     };
   }
   const accessToken = String(secrets?.access_token || '').trim().replace(/^Bearer\s+/i, '');
@@ -103,7 +123,7 @@ function resolveCredentials(settings, secrets, { accountOnly = false } = {}) {
   if (settings?.use_desktop_auth) {
     const desktop = readDesktopAuth(settings?.region);
     if (desktop) return desktop;
-    throw new Error('WorkBuddy desktop is not signed in; sign in to the desktop app or configure an API key or OAuth token.');
+    throw new Error('WorkBuddy Desktop is not signed in. Use Browser Sign-in or sign in to WorkBuddy Desktop.');
   }
   return { mode: 'unconfigured' };
 }
@@ -120,7 +140,7 @@ function buildHeaders(creds, settings) {
     headers['Authorization'] = `Bearer ${creds.apiKey}`;
     headers['X-API-Key'] = creds.apiKey;
     headers['X-User-Id'] = creds.userId;
-  } else if (creds.mode === 'oauth' || creds.mode === 'desktop_oauth') {
+  } else if (ACCOUNT_AUTH.includes(creds.mode)) {
     headers['Authorization'] = `Bearer ${creds.token}`;
     headers['X-User-Id'] = creds.userId || '';
     headers['X-Domain'] = creds.domain || settings?.enterprise_host || new URL(resolveBaseUrl(settings)).host;
@@ -185,15 +205,16 @@ async function fetchJson(url, headers, timeoutMs = 8000) {
 async function handlePrepareRequest({ settings, secrets, payload }) {
   const creds = resolveCredentials(settings, secrets);
   if (creds.mode === 'unconfigured') {
-    throw new Error('WorkBuddy credentials are not configured. Set an API Key or OAuth token in plugin settings.');
+    throw new Error('WorkBuddy is signed out. Use Browser Sign-in, enable local sign-in reuse, or set an API key.');
   }
   const baseUrl = resolveBaseUrl(settings, creds);
   const url = `${baseUrl}/chat/completions`;
   const headers = buildHeaders(creds, settings);
+  const browserTtl = creds.expiresAt ? Math.max(0, Math.floor((creds.expiresAt - Date.now()) / 1000) - 60) : 120;
   return {
     url,
     headers,
-    cache_ttl_secs: creds.mode === 'desktop_oauth' ? 0 : 120,
+    cache_ttl_secs: creds.mode === 'desktop_oauth' ? 0 : Math.min(120, browserTtl),
   };
 }
 
@@ -202,7 +223,7 @@ async function handleListModels({ settings, secrets }) {
   const creds = resolveCredentials(settings, secrets);
   const baseUrl = resolveBaseUrl(settings, creds);
   if (creds.mode === 'unconfigured') {
-    throw new Error('WorkBuddy credentials are not configured. Set an API Key or OAuth token, or enable desktop sign-in reuse in plugin settings.');
+    throw new Error('WorkBuddy is signed out. Use Browser Sign-in, enable local sign-in reuse, or set an API key.');
   }
   const headers = buildHeaders(creds, settings);
   // A CLI-prefixed key only serves /v3/config; the plain model list needs an
@@ -251,7 +272,10 @@ async function meter(settings, creds, path) {
   const body = await response.json().catch(() => null);
   const code = Number(body?.code) || 0;
   if (response.status === 401 || response.status === 403) {
-    throw Object.assign(new Error('WorkBuddy rejected the account sign-in. Check the OAuth token and user ID.'), { code });
+    const message = creds.mode === 'browser_oauth' || creds.mode === 'desktop_oauth'
+      ? 'WorkBuddy rejected the account session. Use Browser Sign-in to reconnect.'
+      : 'WorkBuddy rejected the account sign-in. Check the OAuth token and user ID.';
+    throw Object.assign(new Error(message), { code });
   }
   if (!response.ok || code || !body?.data) {
     throw Object.assign(new Error(`WorkBuddy billing request failed (HTTP ${response.status}${code ? `, code ${code}` : ''}).`), { code });
@@ -279,7 +303,7 @@ function creditsWindow(id, label, limit, used, reset) {
 async function handleFetchQuota({ settings, secrets }) {
   try {
     const creds = resolveCredentials(settings, secrets, { accountOnly: true });
-    if (creds.mode === 'unconfigured') throw new Error('WorkBuddy account credits require OAuth or a readable desktop sign-in.');
+    if (creds.mode === 'unconfigured') throw new Error('Use Browser Sign-in to view WorkBuddy account credits.');
     const summary = await meter(settings, creds, '/billing/meter/get-user-resource-summary');
     const packages = Array.isArray(summary.Packages) ? summary.Packages : [];
     const groups = Array.isArray(summary.CreditGroups) ? summary.CreditGroups.filter((group) =>
@@ -327,7 +351,7 @@ async function checkIn(settings, secrets, claim = false) {
     if (settings?.region === 'intl' || creds.enterpriseId) {
       return { outcome: 'unsupported', message: 'Daily check-in is available for personal WorkBuddy China accounts.' };
     }
-    if (!['oauth', 'desktop_oauth'].includes(creds.mode)) {
+    if (!ACCOUNT_AUTH.includes(creds.mode)) {
       return { outcome: 'unsupported', message: 'Daily check-in requires a WorkBuddy account sign-in.' };
     }
     const status = await meter(settings, creds, '/v2/billing/meter/checkin-activity-status');
@@ -369,11 +393,13 @@ function buildUiView(settings, secrets, windows = [], daily) {
   }
   const accountLabel = account.mode === 'oauth' ? 'OAuth token' :
     account.mode === 'desktop_oauth' ? 'Desktop sign-in' :
+    account.mode === 'browser_oauth' ? 'Browser sign-in' :
     account.mode === 'error' ? 'Sign-in unavailable' : 'Not configured';
   const authLabel =
     creds.mode === 'api_key' ? 'API Key' :
     creds.mode === 'oauth' ? 'OAuth Token' :
     creds.mode === 'desktop_oauth' ? 'Desktop Sign-in' :
+    creds.mode === 'browser_oauth' ? 'Browser Sign-in' :
     creds.mode === 'error' ? 'Auth Error' : 'Not Configured';
   const authTone = creds.mode === 'unconfigured' || creds.mode === 'error' ? 'warning' : 'success';
 
@@ -382,7 +408,7 @@ function buildUiView(settings, secrets, windows = [], daily) {
       type: 'summary_cards',
       cards: [
         { label: 'Inference auth', value: authLabel, sublabel: settings?.region === 'intl' ? 'International' : 'China (CodeBuddy)', tone: authTone },
-        { label: 'Account auth', value: accountLabel, sublabel: 'Credits and daily check-in', tone: ['oauth', 'desktop_oauth'].includes(account.mode) ? 'neutral' : 'warning' },
+        { label: 'Account auth', value: accountLabel, sublabel: 'Credits and daily check-in', tone: ACCOUNT_AUTH.includes(account.mode) ? 'neutral' : 'warning' },
         {
           label: 'Catalog Models',
           value: state.last_models_count ? String(state.last_models_count) : 'Not synced',
@@ -450,6 +476,9 @@ function buildUiView(settings, secrets, windows = [], daily) {
 
 async function handleAction({ settings, secrets, payload }) {
   const actionId = payload?.action_id;
+  if (actionId === 'browser_login') {
+    throw new Error('Browser Sign-in requires an updated version of Codex Mixin.');
+  }
   if (actionId === 'daily_checkin' || actionId === 'refresh_quota') {
     const params = { settings, secrets };
     const daily = await checkIn(settings, secrets, actionId === 'daily_checkin');
@@ -511,6 +540,9 @@ async function handleAction({ settings, secrets, payload }) {
 }
 
 const handlers = {
+  'auth.begin': beginBrowserAuth,
+  'auth.complete': completeBrowserAuth,
+  'auth.refresh': refreshBrowserAuth,
   'provider.prepare_request': handlePrepareRequest,
   'provider.list_models': handleListModels,
   'provider.fetch_quota': handleFetchQuota,
