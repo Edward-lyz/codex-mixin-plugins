@@ -148,10 +148,15 @@ function parseRemoteModels(json) {
   for (const item of rawList) {
     const id = String(item?.id || item?.model || item?.name || '').trim();
     if (!id) continue;
+    // Mixin does not select an extended context tier on WorkBuddy requests.
+    const contextWindow = [item?.context_window, item?.contextWindow?.defaultLength, item?.contextWindow, item?.maxInputTokens]
+      .filter((value) => typeof value === 'number' || typeof value === 'string')
+      .map(Number)
+      .find((value) => Number.isSafeInteger(value) && value > 0);
     models.push({
       id,
       display_name: item?.display_name || item?.displayName || `${id} (WorkBuddy)`,
-      context_window: Number(item?.context_window || item?.contextWindow || item?.maxInputTokens || 128000) || 128000,
+      context_window: contextWindow,
       max_output_tokens: Number(item?.max_output_tokens || item?.maxOutputTokens || 16384) || 16384,
       supports_thinking: Boolean(item?.reasoning ?? item?.supports_thinking ?? true),
       supports_image: Boolean(item?.supportsImages ?? item?.supports_image ?? item?.vision ?? false),
