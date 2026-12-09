@@ -1,3 +1,5 @@
+import { pathToFileURL } from 'node:url';
+import { authorizedFetch } from './network.mjs';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -192,7 +194,7 @@ async function fetchJson(url, headers, timeoutMs = 8000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const resp = await fetch(url, { headers, signal: controller.signal });
+    const resp = await authorizedFetch("provider", url, { headers, signal: controller.signal });
     const text = await resp.text();
     let body = null;
     try { body = JSON.parse(text); } catch {}
@@ -262,7 +264,7 @@ async function handleListModels({ settings, secrets }) {
 
 async function meter(settings, creds, path) {
   const origin = resolveBaseUrl(settings, creds).replace(/\/v2$/, '');
-  const response = await fetch(`${origin}${path}`, {
+  const response = await authorizedFetch("provider", `${origin}${path}`, {
     method: 'POST',
     headers: { ...buildHeaders(creds, settings), 'Content-Type': 'application/json', Accept: 'application/json' },
     body: '{}',
@@ -539,7 +541,7 @@ async function handleAction({ settings, secrets, payload }) {
   throw new Error(`Unknown action: ${actionId}`);
 }
 
-const handlers = {
+export const handlers = {
   'auth.begin': beginBrowserAuth,
   'auth.complete': completeBrowserAuth,
   'auth.refresh': refreshBrowserAuth,
@@ -557,6 +559,8 @@ const handlers = {
   'action.run': handleAction,
 };
 
+export { loadState, saveState };
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
 rl.on('line', async (line) => {
   if (!line.trim()) return;
@@ -579,3 +583,4 @@ rl.on('line', async (line) => {
     process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: err?.message || String(err) } })}\n`);
   }
 });
+}

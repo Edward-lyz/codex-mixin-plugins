@@ -1,8 +1,8 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "id": "workbuddy-proxy",
   "name": "WorkBuddy Proxy",
-  "version": "1.2.1",
+  "version": "2.0.0",
   "description": "WorkBuddy China (CodeBuddy) & International reverse-proxy provider with native Rust streaming, model discovery, and quota reporting.",
   "description_zh": "WorkBuddy 国内版（CodeBuddy 套餐）与国际版反代 Provider：走 Rust 原生流式转发，支持 API Key / OAuth 令牌、动态模型发现与原生额度卡片。",
   "author": "Edward-lyz",
@@ -12,7 +12,7 @@
   ],
   "runtime": {
     "kind": "node_stdio",
-    "entry": "index.mjs"
+    "entry": "negotiated.mjs"
   },
   "capabilities": {
     "provider": {
@@ -23,14 +23,15 @@
       "api_path": "/chat/completions",
       "fast_path_http": true,
       "supports_quota": true,
-      "supports_auth_login": false,
+      "supports_auth_login": true,
       "website_url": "https://www.workbuddy.cn/profile/keys",
       "session_affinity_header": "X-Conversation-ID",
       "request_id_headers": [
         "X-Conversation-Request-ID",
         "X-Conversation-Message-ID",
         "X-Request-ID"
-      ]
+      ],
+      "credential_purpose": "browser_session_{region}"
     }
   },
   "permissions": {
@@ -42,7 +43,51 @@
     "secrets": "own_namespace",
     "read_body": false,
     "mutate_body": false,
-    "fs_data": true
+    "fs_data": true,
+    "upstream_origins": [
+      "https://copilot.tencent.com",
+      "https://www.workbuddy.ai",
+      "https://www.workbuddy.cn"
+    ],
+    "auth_origins": [
+      "https://www.workbuddy.cn",
+      "https://www.workbuddy.ai"
+    ],
+    "credentials": {
+      "provider.prepare_request": [
+        "api_key",
+        "access_token",
+        "browser_session_{region}"
+      ],
+      "provider.list_models": [
+        "api_key",
+        "access_token",
+        "browser_session_{region}"
+      ],
+      "action.run/test_auth": [
+        "api_key",
+        "access_token",
+        "browser_session_{region}"
+      ],
+      "provider.fetch_quota": [
+        "access_token",
+        "browser_session_{region}"
+      ],
+      "action.run/refresh_quota": [
+        "access_token",
+        "browser_session_{region}"
+      ],
+      "action.run/daily_checkin": [
+        "access_token",
+        "browser_session_{region}"
+      ],
+      "auth.complete": [
+        "browser_session_{region}"
+      ],
+      "auth.refresh": [
+        "browser_session_{region}"
+      ]
+    }
   },
   "settings_schema": [
     {
@@ -107,24 +152,32 @@
       "required": false
     },
     {
-      "key": "use_desktop_auth",
-      "label": "Reuse Local WorkBuddy Sign-in",
-      "description": "Use a readable session from the WorkBuddy desktop app when no other account credentials are configured. For encrypted sessions, use Browser Sign-in.",
-      "kind": "boolean",
-      "default": true
+      "key": "browser_session_cn",
+      "label": "Host-managed browser session (cn)",
+      "kind": "secret"
+    },
+    {
+      "key": "browser_session_intl",
+      "label": "Host-managed browser session (intl)",
+      "kind": "secret"
     }
   ],
   "ui": {
     "slots": [
-      "provider_badge",
-      "plugin_detail"
+      "plugin_detail",
+      "quota_wall"
     ],
     "actions": [
       {
         "id": "browser_login",
         "label": "Browser Sign-in",
         "description": "Authorize your WorkBuddy account in the browser. This works with your existing web login and enables credits and check-in.",
-        "primary": true
+        "primary": true,
+        "binding": {
+          "kind": "auth_browser",
+          "purpose": "browser_session_{region}",
+          "post_sync_models": true
+        }
       },
       {
         "id": "daily_checkin",
@@ -139,13 +192,38 @@
       {
         "id": "refresh_models",
         "label": "Refresh Models",
-        "primary": false
+        "primary": false,
+        "binding": {
+          "kind": "sync_models"
+        }
       },
       {
         "id": "refresh_quota",
         "label": "Refresh Quota",
         "primary": false
+      },
+      {
+        "id": "refresh_session",
+        "label": "Refresh browser session",
+        "binding": {
+          "kind": "auth_refresh",
+          "purpose": "browser_session_{region}"
+        }
       }
     ]
-  }
+  },
+  "plugin_api": {
+    "major": 1,
+    "min_minor": 0,
+    "max_minor": 0
+  },
+  "requires": [
+    "provider.http@1"
+  ],
+  "optional": [
+    "auth.browser@1",
+    "auth.refresh@1",
+    "ui.view@1",
+    "ui.action@1"
+  ]
 }

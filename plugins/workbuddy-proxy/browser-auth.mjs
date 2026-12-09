@@ -1,3 +1,4 @@
+import { authorizedFetch } from './network.mjs';
 import { randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -19,7 +20,7 @@ function sessionTokens(tokens, previous = {}) {
 }
 
 async function authRequest(site, path, { post = false, headers = {}, waiting, timeout = 8000 } = {}) {
-  const res = await fetch(`${site.origin}/v2/plugin/${path}`, {
+  const res = await authorizedFetch("provider", `${site.origin}/v2/plugin/${path}`, {
     method: post ? 'POST' : 'GET',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': 'WorkBuddy/5.9.3', ...headers },
     body: post ? '{}' : undefined,
