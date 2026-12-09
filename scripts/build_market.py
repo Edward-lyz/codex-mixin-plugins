@@ -59,6 +59,7 @@ def main() -> None:
         staging = Path(scratch)
         bundles = {}
         entries = []
+        legacy = json.loads((ROOT / "compat" / "legacy-market.json").read_text())
         for plugin_dir in sorted(p for p in PLUGINS_DIR.iterdir() if p.is_dir()):
             manifest_path = plugin_dir / "mixin-plugin.json"
             if not manifest_path.is_file():
@@ -69,7 +70,7 @@ def main() -> None:
             bundle_name = f"{plugin_id}-{version}.tar.gz"
             sha256 = build_tar_gz(plugin_dir, staging / bundle_name)
             bundles[bundle_name] = sha256
-            entries.append({
+            row = {
                 "id": plugin_id,
                 "name": manifest["name"],
                 "version": version,
@@ -81,7 +82,20 @@ def main() -> None:
                 "runtime": manifest["runtime"]["kind"],
                 "download_url": f"{RAW_BASE}/dist/{bundle_name}",
                 "sha256": sha256,
-            })
+            }
+            if manifest["schema_version"] == 2:
+                # Old clients consume the unmodified flat fields and archive. Only a
+                # negotiating host with explicit grants selects the additive alternative.
+                record = dict(legacy[plugin_id])
+                pinned = record["download_url"].rsplit("/", 1)[-1]
+                archived = DIST_DIR / pinned
+                if hashlib.sha256(archived.read_bytes()).hexdigest() != record["sha256"]:
+                    raise ValueError(f"legacy artifact mismatch: {pinned}")
+                shutil.copyfile(archived, staging / pinned)
+                bundles[pinned] = record["sha256"]
+                record["negotiated"] = {key: row[key] for key in ("version", "download_url", "sha256")}
+                row = record
+            entries.append(row)
 
         market = {
             "schema_version": 1,
