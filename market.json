@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-08T04:14:30Z",
+  "updated_at": "2026-12-08T13:09:01Z",
   "repository": "https://github.com/Edward-lyz/codex-mixin-plugins",
   "plugins": [
     {
@@ -53,7 +53,7 @@
     {
       "id": "workbuddy-proxy",
       "name": "WorkBuddy Proxy",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "description": "WorkBuddy China (CodeBuddy) & International reverse-proxy provider with native Rust streaming, model discovery, and quota reporting.",
       "description_zh": "WorkBuddy 国内版（CodeBuddy 套餐）与国际版反代 Provider：走 Rust 原生流式转发，支持 API Key / OAuth 令牌、动态模型发现与原生额度卡片。",
       "author": "Edward-lyz",
@@ -62,8 +62,8 @@
         "provider"
       ],
       "runtime": "node_stdio",
-      "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/workbuddy-proxy-1.2.0.tar.gz",
-      "sha256": "8f9b3fa812cb818712625a1e3c50b8b64fb35957a0637fa4ce00d573597b4057"
+      "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/workbuddy-proxy-1.2.1.tar.gz",
+      "sha256": "e5ca5775f3fbc169282ea262f596fd38b75a2f709c7f535b19fdfbc2abe2e15f"
     }
   ]
 }
