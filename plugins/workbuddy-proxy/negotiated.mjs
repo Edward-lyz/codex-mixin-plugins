@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { handlers, loadState } from './index.mjs';
 import { setGrants } from './network.mjs';
 
-const support = new Set(['provider.http@1','auth.browser@1','auth.refresh@1','ui.view@1','ui.action@1']);
+const support = new Set(['provider.http@1','provider.selected_credential@1','auth.browser@1','auth.refresh@1','ui.view@1','ui.action@1']);
 const methodCap = { 'auth.begin':'auth.browser@1','auth.complete':'auth.browser@1','auth.refresh':'auth.refresh@1',
   'ui.render':'ui.view@1', 'action.run':'ui.action@1', 'provider.prepare_request':'provider.http@1',
   'provider.list_models':'provider.http@1', 'provider.fetch_quota':'provider.http@1' };
@@ -24,7 +24,7 @@ export function createDispatch(methods = handlers) {
       if (method !== 'plugin.handshake' || params.api?.major !== 1 || params.api.minor !== 0)
         throw new Error('unsupported_version');
       const offered=params.offered.filter(c=>support.has(c));
-      if (!offered.includes('provider.http@1')) throw new Error('missing_capability');
+      if (!offered.includes('provider.http@1') || !offered.includes('provider.selected_credential@1')) throw new Error('missing_capability');
       setGrants(params.grants);
       accepted = new Set(offered);
       return { api: params.api, accepted: offered };

@@ -216,6 +216,8 @@ async function handlePrepareRequest({ settings, secrets, payload }) {
   return {
     url,
     headers,
+    // The host may rotate only the credential actually used for this request.
+    uses_refresh_credential: creds.mode === 'browser_oauth',
     cache_ttl_secs: creds.mode === 'desktop_oauth' ? 0 : Math.min(120, browserTtl),
   };
 }

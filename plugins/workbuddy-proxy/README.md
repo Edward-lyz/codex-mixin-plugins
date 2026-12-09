@@ -6,13 +6,13 @@
 
 ```sh
 codex-mixin plugin install workbuddy-proxy \
-  --grant provider.http@1 --grant ui.view@1 \
+  --grant provider.http@1 --grant provider.selected_credential@1 --grant ui.view@1 \
   --grant-origin https://copilot.tencent.com \
   --grant-credential provider.prepare_request:api_key \
   --grant-credential provider.list_models:api_key
 ```
 
-通过插件设置保存自己的 API Key，再同步模型。中国区默认服务来源在清单中明确声明；使用国际版还须批准 `--grant-origin https://www.workbuddy.ai`，并将 `region` 设为 `intl`。新版不隐式读取 WorkBuddy Desktop 的本地登录。API Key 模式不代表已授予查询个人额度、签到或网页登录的权限。
+通过插件设置保存自己的 API Key，再同步模型。中国区默认服务来源在清单中明确声明；使用国际版还须批准 `--grant-origin https://www.workbuddy.ai`，并将 `region` 设为 `intl`。新版不隐式读取 WorkBuddy Desktop 的本地登录。同时配置 API Key 和该地区浏览器账户时，推理优先使用已授权的 API Key；不会因为浏览器续期失败而阻断该请求。新版包要求宿主支持按请求识别所用凭据，不支持时会拒绝安装并保留已装包。API Key 模式不代表已授予查询个人额度、签到或网页登录的权限。
 
 ## 自选浏览器登录与续期
 
@@ -37,4 +37,4 @@ codex-mixin plugin install workbuddy-proxy \
 
 `codex-mixin plugin update workbuddy-proxy` 复用原有来源和权限；稳定宿主用 `plugin install workbuddy-proxy --allow-legacy-downgrade` 才会把稳定版降回原实验包。如果宿主还不支持稳定 API，普通 `plugin install workbuddy-proxy` 仍用 1.2.1。请先合入/安装支持稳定 API 的宿主，再按需迁移；无需强制升级存量用户。
 
-`node --test scripts/test_workbuddy_contract.mjs` 验证两个地区的签名/准备、只读视图和登录/续期契约。 `python3 scripts/check_workbuddy_hosts.py --legacy-host /path/legacy --host /path/new` 在隔离目录与仅回环的市场运行两个真实宿主，不使用任何账户或上游服务。
+`node --test scripts/test_workbuddy_contract.mjs` 验证两个地区的签名/准备、只读视图和登录/续期契约。 `python3 scripts/check_workbuddy_hosts.py --legacy-host /path/legacy --host /path/new` 在隔离目录与仅回环的市场运行两个真实宿主，不使用任何账户或上游服务。另用 `python3 scripts/check_workbuddy_credentials.py --host /path/new` 通过实际网关验证中国区/国际区静态 Key + 失效浏览器续期、401 重试与仅浏览器凭据的场景。

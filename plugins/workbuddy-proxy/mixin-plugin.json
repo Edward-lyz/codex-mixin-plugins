@@ -218,7 +218,8 @@
     "max_minor": 0
   },
   "requires": [
-    "provider.http@1"
+    "provider.http@1",
+    "provider.selected_credential@1"
   ],
   "optional": [
     "auth.browser@1",

@@ -2,7 +2,7 @@
 import argparse, functools, hashlib, http.server, json, os, pathlib, subprocess, tempfile, threading
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 def main():
-    parser=argparse.ArgumentParser();parser.add_argument('--legacy-host',type=pathlib.Path,required=True);parser.add_argument('--host',type=pathlib.Path,required=True);args=parser.parse_args()
+    parser=argparse.ArgumentParser();parser.add_argument('--legacy-host',type=pathlib.Path,required=True);parser.add_argument('--host',type=pathlib.Path,required=True);parser.add_argument('--unpatched-stable-host',type=pathlib.Path);args=parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         root=pathlib.Path(tmp);serverdir=root/'web';serverdir.mkdir()
         row=next(e for e in json.loads((ROOT/'market.json').read_text())['plugins'] if e['id']=='workbuddy-proxy')
@@ -23,8 +23,13 @@ def main():
         assert cli(args.legacy_host,old,'install','workbuddy-proxy')['version']==row['version']
         cli(args.legacy_host,old,'install',row['negotiated']['download_url'],fail="schema_version")
         assert cli(args.legacy_host,old,'status')['plugins'][0]['version']==row['version']
+        if args.unpatched_stable_host:
+            previous=root/'previous'
+            assert cli(args.unpatched_stable_host,previous,'install','workbuddy-proxy')['version']==row['version']
+            cli(args.unpatched_stable_host,previous,'install','workbuddy-proxy','--grant','provider.http@1','--grant-origin','https://copilot.tencent.com',fail="missing_capability")
+            assert cli(args.unpatched_stable_host,previous,'status')['plugins'][0]['version']==row['version']
         assert cli(args.host,new,'install','workbuddy-proxy')['version']==row['version']
-        fields=cli(args.host,new,'install','workbuddy-proxy','--grant','provider.http@1','--grant','ui.view@1','--grant-origin','https://copilot.tencent.com')
+        fields=cli(args.host,new,'install','workbuddy-proxy','--grant','provider.http@1','--grant','provider.selected_credential@1','--grant','ui.view@1','--grant-origin','https://copilot.tencent.com')
         assert fields['version']==row['negotiated']['version'];assert fields['activation']['api']=={'major':1,'minor':0}
         assert cli(args.host,new,'view','workbuddy-proxy')['title']=='WorkBuddy'
         cli(args.host,new,'install','workbuddy-proxy',fail="implicit downgrade")
