@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createDispatch } from '../plugins/workbuddy-proxy/negotiated.mjs';
 import { authorizedFetch } from '../plugins/workbuddy-proxy/network.mjs';
-const caps=['provider.http@1','ui.view@1','auth.browser@1','auth.refresh@1','ui.action@1'];
+const caps=['provider.http@1','provider.selected_credential@1','ui.view@1','auth.browser@1','auth.refresh@1','ui.action@1'];
 const api={major:1,minor:0};
 const grants={upstream_origins:['https://copilot.tencent.com','https://www.workbuddy.ai'],auth_origins:['https://www.workbuddy.cn','https://www.workbuddy.ai']};
 test('real package negotiates and prepares both regions without networking',async()=>{
@@ -12,7 +12,10 @@ test('real package negotiates and prepares both regions without networking',asyn
     assert.deepEqual(await call('plugin.handshake',{api,offered:caps,grants}),{api,accepted:caps});
     for(const [region,url] of [['cn','https://copilot.tencent.com/v2/chat/completions'],['intl','https://www.workbuddy.ai/v2/chat/completions']]){
       const p={call_id:'fixture',input:{reason:'request'},settings:{region},credentials:{api_key:'fixture-only'}};
-      const r=await call('provider.prepare_request',p);assert.equal(r.url,url);assert.equal(r.headers.Authorization,'Bearer fixture-only');
+      p.credentials['browser_session_'+region]=JSON.stringify({accessToken:'fixture-browser',userId:'fixture-user',expiresAt:Date.now()-1000});
+      const r=await call('provider.prepare_request',p);assert.equal(r.uses_refresh_credential,false);assert.equal(r.url,url);
+      const browser=await call('provider.prepare_request',{...p,credentials:{['browser_session_'+region]:JSON.stringify({accessToken:'fixture-browser',userId:'fixture-user',expiresAt:Date.now()+30000})}});
+      assert.equal(browser.uses_refresh_credential,true);assert.equal(r.headers.Authorization,'Bearer fixture-only');
       const view=await call('ui.render',{...p,credentials:undefined,input:{slot:'plugin_detail'}});
       assert.equal(view.blocks[0].items[0].key,'Region');assert(!JSON.stringify(view).includes('fixture-only'));
     }
