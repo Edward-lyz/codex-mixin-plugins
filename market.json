@@ -1,14 +1,14 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-09T08:07:59Z",
+  "updated_at": "2026-12-10T03:45:03Z",
   "repository": "https://github.com/Edward-lyz/codex-mixin-plugins",
   "plugins": [
     {
       "id": "model-fingerprint",
       "name": "Model Fingerprint & Degradation Detector",
-      "version": "1.1.0",
-      "description": "Local ModelTrace v6 attribution for GPT and Claude, with evidence history and passive traffic monitoring.",
-      "description_zh": "用开源 ModelTrace v6 在本地对 GPT 和 Claude 做主动归因，保留探测证据及被动流量基线。",
+      "version": "1.2.0",
+      "description": "Offline Dubias reference rankings for active probes, with local evidence history and passive traffic monitoring.",
+      "description_zh": "使用 Dubias 在本地对主动探测结果进行参考库排名，保留探测记录和被动流量基线。",
       "author": "Edward-lyz",
       "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/model-fingerprint",
       "kinds": [
@@ -16,8 +16,8 @@
         "probe"
       ],
       "runtime": "node_stdio",
-      "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/model-fingerprint-1.1.0.tar.gz",
-      "sha256": "c827c9fdc9832d897e95fc21b0f473f3e41a02afbcb50d0f730ec5b2d22379e0"
+      "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/model-fingerprint-1.2.0.tar.gz",
+      "sha256": "113d70935bf29d052de58c20ccefaa2d5286517e544e42a27ceb30574e7b4e93"
     },
     {
       "id": "model-health-observer",

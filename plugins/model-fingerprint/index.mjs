@@ -1,17 +1,11 @@
-import { webcrypto } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { generateChallenges } from './vendor/modeltrace/challenge-browser.mjs';
-import { analyzeGlobalOutputs, parseNumbers } from './vendor/modeltrace/fingerprint-core.mjs';
+import { plan, score } from './dubias.mjs';
 
-globalThis.crypto ??= webcrypto;
 const DATA_DIR = process.env.MIXIN_PLUGIN_DATA_DIR || '.';
 const DB_PATH = join(DATA_DIR, 'fingerprint-db.json');
 const MAX_EVIDENCE = 100;
-const MODELTRACE_REVISION = '09a0ae5009d943aa6cb5dd3c914b83b7e70826ac';
-const MODELTRACE_BANK = new URL('./vendor/modeltrace/unified_bank.json', import.meta.url);
-let modelTraceBank;
 
 function loadDb() {
   try {
@@ -131,56 +125,18 @@ function handleTurnFinished({ settings, payload }) {
   };
 }
 
-function handleProbePlan() {
-  return {
-    challenges: generateChallenges().map(({ id, expected_count, prompt }) => ({
-      id: `${expected_count}:${id}`,
-      prompt,
-      max_tokens: 4096,
-    })),
-  };
-}
-
-function handleProbeAnalyze({ payload }) {
-  const db = loadDb();
-  const outputs = (payload.observations || []).filter((obs) =>
-    obs.ok && !['length', 'max_tokens', 'MAX_TOKENS', 'incomplete', 'content_filter', 'SAFETY'].includes(obs.finish_reason)
-  ).map((obs) => ({
-    expected_count: Number(obs.challenge_id.split(':', 1)[0]),
-    text: obs.output_text || '',
-  }));
-  const usable = outputs.filter(({ expected_count, text }) =>
-    parseNumbers(text).length >= Math.max(80, Math.ceil(expected_count * 0.55))
-  );
-  const result = usable.length === 3
-    ? analyzeGlobalOutputs(usable, modelTraceBank ??= JSON.parse(readFileSync(MODELTRACE_BANK, 'utf8')))
-    : null;
-  const expected = String(payload.model_id).toLowerCase();
-  const covered = result?.results.some(({ model }) => model === expected);
-  const attributed = result?.accepted_model ?? null;
-  const status = !attributed ? 'inconclusive' : !covered ? 'attributed' :
-    attributed === expected ? 'match' : 'different_candidate';
-  const summary = !result
-    ? `ModelTrace needs three usable responses (${usable.length}/3 received).`
-    : !attributed
-      ? `ModelTrace declined attribution: ${result.reject_reason_zh || result.reject_reason || 'confidence below threshold'}.`
-      : `ModelTrace attributed ${attributed} (${(result.probability * 100).toFixed(1)}% model probability).`;
-
+async function handleProbeAnalyze({ payload }) {
+  const observations = Array.isArray(payload.observations) ? payload.observations : [];
+  const { summary, fields } = await score(payload.model_id, observations);
   const evidenceItem = {
     timestamp_ms: payload.timestamp_ms || Date.now(),
     provider_id: payload.provider_id,
     model_id: payload.model_id,
-    reported_model: (payload.observations || []).find(({ reported_model }) => reported_model)?.reported_model ?? null,
-    status,
-    method: 'ModelTrace v6',
-    bank_revision: MODELTRACE_REVISION,
-    attributed_model: attributed,
-    probability: result?.probability ?? null,
-    unknown_probability: result?.unknown_probability ?? null,
-    usable_responses: usable.length,
-    reject_reason: result?.reject_reason ?? null,
-    candidates: result?.results.slice(0, 3).map(({ model, probability }) => ({ model, probability })) ?? [],
+    reported_model: observations.find((obs) => obs?.reported_model)?.reported_model ?? null,
+    ...fields,
   };
+  // Re-read after awaiting the engine so overlapping probes/observer events retain their latest ledger entries.
+  const db = loadDb();
   db.evidence.unshift(evidenceItem);
   db.evidence = db.evidence.slice(0, MAX_EVIDENCE);
   saveDb(db);
@@ -199,7 +155,7 @@ function handleProbeAnalyze({ payload }) {
 function buildUiView(db, budgetUsed, budgetLimit) {
   const baselines = Object.values(db.baselines || {});
   const evidence = db.evidence || [];
-  const attributed = evidence.filter((entry) => entry.attributed_model).length;
+  const ranked = evidence.filter((entry) => entry.method === 'Dubias' && entry.status === 'ranked').length;
 
   const blocks = [
     {
@@ -207,7 +163,7 @@ function buildUiView(db, budgetUsed, budgetLimit) {
       cards: [
         { label: 'Tracked Models', value: String(baselines.length), sublabel: 'Passive zero-cost', tone: 'primary' },
         { label: 'Probe Evidence', value: String(evidence.length), sublabel: `${budgetUsed}/${budgetLimit} daily budget`, tone: 'neutral' },
-        { label: 'ModelTrace attributions', value: String(attributed), sublabel: 'GPT / Claude reference bank', tone: 'neutral' },
+        { label: 'Dubias rankings', value: String(ranked), sublabel: 'Closed-set, not identity', tone: 'neutral' },
       ],
     },
   ];
@@ -216,21 +172,22 @@ function buildUiView(db, budgetUsed, budgetLimit) {
     blocks.push({
       type: 'table',
       title: 'Recent Fingerprint Probes',
-      columns: ['Target', 'Result', 'Attribution', 'Probability', 'Usable responses', 'Method'],
+      columns: ['Target', 'Result', 'Top candidate', 'Probability¹', 'Usable responses', 'Method'],
       rows: evidence.slice(0, 12).map((e) => [
         `${e.provider_id}/${e.model_id}`,
         e.status,
-        e.attributed_model || '-',
+        e.top_candidate || e.attributed_model || '-',
         e.probability == null ? '-' : `${(e.probability * 100).toFixed(1)}%`,
         e.usable_responses == null ? '-' : `${e.usable_responses}/3`,
         e.method || 'Legacy probe',
       ]),
     });
+    blocks.push({ type: 'notice', title: 'Reading the rankings', message: '¹ Dubias probabilities compare only models in its reference bank, not their identity. Older rows retain their original method and probabilities.', tone: 'neutral' });
   } else {
     blocks.push({
       type: 'notice',
       title: 'Ready to Probe',
-      message: 'Run three ModelTrace v6 challenges against a selected model. The reference bank covers GPT and Claude and can decline attribution.',
+      message: 'Run three Dubias challenges against the selected provider/model. Rankings compare only the bundled references, not model identity.',
       tone: 'primary',
     });
   }
@@ -254,10 +211,10 @@ function buildUiView(db, budgetUsed, budgetLimit) {
   return {
     plugin_id: 'model-fingerprint',
     title: 'Model Fingerprint & Degradation Detector',
-    subtitle: 'Local ModelTrace v6 attribution and passive traffic monitoring',
+    subtitle: 'Offline Dubias reference rankings and passive traffic monitoring',
     badges: [
       { label: `${evidence.length} probes`, tone: 'primary' },
-      { label: 'ModelTrace v6', tone: 'neutral' },
+      { label: 'Dubias', tone: 'neutral' },
     ],
     blocks,
   };
@@ -293,7 +250,7 @@ function handleAction({ payload }) {
 
 const handlers = {
   'observer.on_turn_finished': async (params) => handleTurnFinished(params),
-  'probe.plan': async (params) => handleProbePlan(params),
+  'probe.plan': plan,
   'probe.analyze': async (params) => handleProbeAnalyze(params),
   'ui.render': async ({ payload }) => buildUiView(loadDb(), payload?.probe_budget_used || 0, 30),
   'action.run': async (params) => handleAction(params),

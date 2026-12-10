@@ -7,7 +7,7 @@ Official native plugin repository and marketplace index (`market.json`) for [cod
 | Plugin ID | Name | Runtime | Kinds | Description |
 | --- | --- | --- | --- | --- |
 | `workbuddy-proxy` | WorkBuddy Proxy | `node_stdio` | `provider` | WorkBuddy China (CodeBuddy) & International reverse-proxy provider with Rust native HTTP/SSE fast-path, live model discovery, and quota reporting. |
-| `model-fingerprint` | Model Fingerprint & Degradation Detector | `node_stdio` | `observer`, `probe` | Hybrid passive baseline monitor + salted active challenge probes to detect model substitution / degradation and drive automatic failover. |
+| `model-fingerprint` | Model Fingerprint & Degradation Detector | `node_stdio` | `observer`, `probe` | Local Dubias reference rankings for manual probes; only separate passive anomaly signals can affect failover. |
 | `stream-redaction` | Stream Redaction Guard | `declarative` (Pure Rust) | `middleware` | Zero-process PII & secret redaction with session-deterministic placeholders (prompt-cache safe) and bounded 64B streaming restoration. |
 | `model-health-observer` | Model Health & Stream Guard | `declarative` (Pure Rust) | `observer`, `middleware` | Zero-process TTFT/TPOT/cache telemetry observer with auto-failover degradation, empty-reply guard, and `<think>` tag stripping. |
 
