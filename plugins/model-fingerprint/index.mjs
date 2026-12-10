@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { plan, score } from './dubias.mjs';
+import { analyze, plan } from './dubias.mjs';
 
 const DATA_DIR = process.env.MIXIN_PLUGIN_DATA_DIR || '.';
 const DB_PATH = join(DATA_DIR, 'fingerprint-db.json');
@@ -127,12 +127,12 @@ function handleTurnFinished({ settings, payload }) {
 
 async function handleProbeAnalyze({ payload }) {
   const observations = Array.isArray(payload.observations) ? payload.observations : [];
-  const { summary, fields } = await score(payload.model_id, observations);
+  const { summary, fields, reported_model } = await analyze({ ...payload, observations });
   const evidenceItem = {
     timestamp_ms: payload.timestamp_ms || Date.now(),
     provider_id: payload.provider_id,
     model_id: payload.model_id,
-    reported_model: observations.find((obs) => obs?.reported_model)?.reported_model ?? null,
+    reported_model,
     ...fields,
   };
   // Re-read after awaiting the engine so overlapping probes/observer events retain their latest ledger entries.
@@ -250,7 +250,7 @@ function handleAction({ payload }) {
 
 const handlers = {
   'observer.on_turn_finished': async (params) => handleTurnFinished(params),
-  'probe.plan': plan,
+  'probe.plan': (params) => plan(params, process.env.MIXIN_PLUGIN_DATA_DIR),
   'probe.analyze': async (params) => handleProbeAnalyze(params),
   'ui.render': async ({ payload }) => buildUiView(loadDb(), payload?.probe_budget_used || 0, 30),
   'action.run': async (params) => handleAction(params),

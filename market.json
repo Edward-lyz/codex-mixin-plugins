@@ -1,14 +1,14 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-10T03:45:03Z",
+  "updated_at": "2026-12-10T09:36:51Z",
   "repository": "https://github.com/Edward-lyz/codex-mixin-plugins",
   "plugins": [
     {
       "id": "model-fingerprint",
       "name": "Model Fingerprint & Degradation Detector",
-      "version": "1.2.0",
-      "description": "Offline Dubias reference rankings for active probes, with local evidence history and passive traffic monitoring.",
-      "description_zh": "使用 Dubias 在本地对主动探测结果进行参考库排名，保留探测记录和被动流量基线。",
+      "version": "1.2.1",
+      "description": "Streaming model probes through the local Mixin gateway with offline Dubias rankings and passive traffic monitoring.",
+      "description_zh": "通过本机 Mixin 网关流式探测模型，使用 Dubias 在本地排名，并保留被动流量基线。",
       "author": "Edward-lyz",
       "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/model-fingerprint",
       "kinds": [
@@ -16,8 +16,8 @@
         "probe"
       ],
       "runtime": "node_stdio",
-      "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/model-fingerprint-1.2.0.tar.gz",
-      "sha256": "113d70935bf29d052de58c20ccefaa2d5286517e544e42a27ceb30574e7b4e93"
+      "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/model-fingerprint-1.2.1.tar.gz",
+      "sha256": "e3723eaadb247b35ed380b50d5277181c25ba249ec64b52553892af9709cc544"
     },
     {
       "id": "model-health-observer",
