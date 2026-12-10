@@ -1,0 +1,159 @@
+// node --test scripts/test_model_fingerprint.mjs ; optional MIXIN_TEST_HOST and MIXIN_TEST_OLD_NODE.
+import test, { after } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, execFile, execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync, existsSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+const run = promisify(execFile);
+const root = fileURLToPath(new URL('../', import.meta.url));
+const tmp = mkdtempSync(join(tmpdir(), 'mixin fingerprint '));
+const directory = join(tmp, 'package'); mkdirSync(directory);
+const market = JSON.parse(readFileSync(join(root,'market.json'))).plugins.find(x => x.id === 'model-fingerprint');
+const artifact = join(root, 'dist', new URL(market.download_url).pathname.split('/').pop());
+assert.equal(createHash('sha256').update(readFileSync(artifact)).digest('hex'), market.sha256);
+execFileSync('tar', ['-xzf', artifact, '-C', directory]);
+const read = p => JSON.parse(readFileSync(p));
+const id = 'model-fingerprint', model = 'claude-haiku-4.5';
+const { replies } = read(join(root, 'scripts/fixtures/dubias-probe.json'));
+const blocked = join(tmp, 'network-attempt'), preload = join(tmp, 'offline.cjs');
+writeFileSync(preload, `const deny = () => { require('node:fs').writeFileSync(${JSON.stringify(blocked)}, 'blocked'); throw Error('Test forbids network'); }; globalThis.fetch = deny; require('node:net').Socket.prototype.connect = deny;`);
+after(() => {
+  try { assert.equal(existsSync(blocked), false, 'sidecar attempted to access the network'); }
+  finally { rmSync(tmp, { recursive: true, force: true }); }
+});
+
+function sidecar(t, binary = process.execPath, plugin = directory) {
+  const home = mkdtempSync(join(tmp, 'ledger-'));
+  const proc = spawn(binary, ['--require', preload, join(plugin,'index.mjs')], {
+    env: { HOME: home, MIXIN_PLUGIN_DATA_DIR: home }, stdio: ['pipe','pipe','inherit'],
+  });
+  t.after(() => proc.kill());
+  const rl = createInterface({input: proc.stdout})[Symbol.asyncIterator]();
+  let id = 0;
+  async function raw(method, payload, settings={}) {
+    proc.stdin.write(JSON.stringify({jsonrpc:'2.0',id:++id,method,params:{payload,settings}})+'\n');
+    const {value} = await rl.next(); assert.ok(value, 'sidecar exited unexpectedly');
+    const message=JSON.parse(value); assert.equal(message.id,id); return message;
+  }
+  async function rpc(...args) {const message=await raw(...args); assert.ifError(message.error); return message.result;}
+  return {home,raw,rpc};
+}
+function observations(challenges, texts=replies) {
+  return challenges.map(({id},i) => ({challenge_id:id,ok:true,output_text:texts[i],finish_reason:'stop',reported_model:model,
+    reasoning_text:'not-a-scoring-input'}));
+}
+const payload = (obs, target=model) => ({provider_id:'fixture',model_id:target,observations:obs});
+const analyze = async (s,obs,target) => {
+  const r = await s.rpc('probe.analyze',payload(obs,target));
+  assert.deepEqual(r.health_updates,[]); return r.data;
+};
+
+test('shipped RPC: three distinct SDK prompts, frozen reference parity, no active health updates', async t => {
+  const s=sidecar(t), {challenges}=await s.rpc('probe.plan',{model_id:model,provider_id:'fixture'});
+  const counts=challenges.map(c=>Number(c.id.split(':')[1]));
+  assert.equal(challenges.length,3); assert.equal(new Set(counts).size,3);
+  for (const [i,c] of challenges.entries()) {
+    assert.ok(counts[i]>=292 && counts[i]<=332 && c.prompt.includes(String(counts[i])));
+    assert.equal(c.max_tokens,4096);
+  }
+  const legacy={provider_id:'past',model_id:'old',method:'ModelTrace v6',status:'match',attributed_model:'old'};
+  writeFileSync(join(s.home,'fingerprint-db.json'),JSON.stringify({baselines:{},evidence:[legacy]}));
+  const obs=observations(challenges);
+  const a=await analyze(s,obs); assert.equal(a.status,'ranked'); assert.equal(a.decision,'scored');
+  assert.equal(a.target_rank,1); assert.equal(a.top_candidate,model); assert.equal(a.probability_scope,'reference-closed-set');
+  // Each fixture is shorter than any generated challenge but above the SDK's 55% cutoff. This is the
+  // golden ranking from the unmodified npm distribution with expected counts [300,311,296].
+  assert.deepEqual(a.candidates.map(x=>x.model),[model,'seed-2.1-turbo','deepseek-v4-flash']);
+  assert.ok(Math.abs(a.probability-0.9999999990824531)<1e-12);
+  assert.equal(a.attributed_model,null); assert.equal(a.unknown_probability,null);
+  const other=await analyze(s,obs,'grok-4.5'); assert.equal(other.status,'ranked'); assert.ok(other.target_rank>1);
+  const absent=await analyze(s,obs,'grok-4.5-private-alias'); assert.equal(absent.status,'inconclusive');
+  assert.equal(absent.reject_reason,'target_not_in_reference'); assert.equal(absent.target_rank,null);
+  const exported=await s.rpc('action.run',{action_id:'export_evidence'});
+  assert.deepEqual(exported.data.evidence.at(-1),legacy);
+  const table=exported.view.blocks.find(b=>b.type==='table');
+  assert.deepEqual(table.rows.map(row=>row.at(-1)),['Dubias','Dubias','Dubias','ModelTrace v6']);
+  const disk=readFileSync(join(s.home,'fingerprint-db.json'),'utf8');
+  assert.ok(!disk.includes('not-a-scoring-input') && !disk.includes(replies[0].slice(25,70)));
+});
+
+test('partial, invalid, not-model, duplicate/stale, failed, truncated and reasoning-only are inconclusive', async t=>{
+  const s=sidecar(t), {challenges}=await s.rpc('probe.plan',{});
+  const obs=observations(challenges), sorted=Array.from({length:320},(_,i)=>i+1).join(', ');
+  for (const [sample,decision] of [
+    [obs.slice(0,2),'partial'],[[],'unscorable'],[{},'unscorable'],[[...obs,obs[0]],'unscorable'],[observations(challenges,['bad','bad','bad']),'unscorable'],
+    [observations(challenges,[sorted,sorted,sorted]),'not_model'],
+    [[obs[0],obs[0],obs[1]],'unscorable'],[[{...obs[0],challenge_id:'300:old'}],'unscorable'],
+    [[{...obs[0],ok:false},...obs.slice(1)],'partial'],
+    ...['length','max_tokens','incomplete','SAFETY','content_filter','custom'].map(f=>[[{...obs[0],finish_reason:f},...obs.slice(1)],'partial']),
+    [obs.map(x=>({...x,reasoning_text:x.output_text,output_text:''})),'unscorable'],
+  ]) {
+    const r=await analyze(s,sample); assert.equal(r.status,'inconclusive'); assert.equal(r.decision,decision);
+    assert.equal(r.probability,null); assert.equal(r.top_candidate,null);
+  }
+});
+
+test('mixed-version ledger, passive behavior, export/reset and cold UI do not require the SDK', async t=>{
+  const p=join(tmp,'without-sdk'); mkdirSync(p);
+  for(const f of ['index.mjs','dubias.mjs']) writeFileSync(join(p,f),readFileSync(join(directory,f)));
+  const s=sidecar(t,process.execPath,p);
+  const old={method:'ModelTrace v6',status:'match',attributed_model:'legacy',probability:0.9,model_id:'old',provider_id:'before',usable_responses:3};
+  writeFileSync(join(s.home,'fingerprint-db.json'),JSON.stringify({evidence:[old],baselines:{}}));
+  const view=await s.rpc('ui.render',{}); assert.ok(JSON.stringify(view).includes('ModelTrace v6'));
+  assert.equal(view.blocks[0].cards[2].value,'0');
+  const failed=await s.raw('probe.plan',{}); assert.match(failed.error.message,/Reinstall/);
+  const turn={provider_id:'fixture',upstream_model_id:'gpt-5',reported_model:'claude-opus',output_tokens:10,reasoning_tokens:0,total_ms:20};
+  const event=await s.rpc('observer.on_turn_finished',{turn}); assert.equal(event.health_updates[0].status,'suspected_substitution');
+  assert.deepEqual((await s.rpc('observer.on_turn_finished',{turn},{strict_model_match:false})).health_updates,[]);
+  assert.deepEqual((await s.rpc('action.run',{action_id:'export_evidence'})).data.evidence,[old]);
+  await s.rpc('action.run',{action_id:'reset_baselines'});
+  assert.deepEqual((await s.rpc('action.run',{action_id:'export_evidence'})).data,{baselines:{},evidence:[]});
+});
+
+test('actual Node 18: active plan stops before dispatch, passive UI and history still work',
+  {skip:!process.env.MIXIN_TEST_OLD_NODE},async t=>{
+    const binary=process.env.MIXIN_TEST_OLD_NODE;
+    assert.ok(parseInt(execFileSync(binary,['-p','process.versions.node'],{encoding:'utf8'}),10)<22);
+    const s=sidecar(t,binary); assert.match((await s.raw('probe.plan',{})).error.message,/CODEX_MIXIN_NODE/);
+    assert.equal((await s.rpc('ui.render',{})).plugin_id,id);
+    assert.deepEqual((await s.rpc('action.run',{action_id:'export_evidence'})).data.evidence,[]);
+});
+
+test('real Mixin CLI: packaged entrypoint -> selected loopback provider -> ranked evidence, no health effects',
+  {skip:!process.env.MIXIN_TEST_HOST}, async t=>{
+    const home=mkdtempSync(join(tmp,'host-')), requests=[];
+    const server=createServer(async(req,res)=>{
+      let text=''; for await(const part of req) text+=part;
+      if(req.method==='GET'){res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({data:[{id:model}]}));return;}
+      const b=JSON.parse(text),i=requests.length;
+      requests.push({path:req.url,b,auth:req.headers.authorization});
+      const answer=replies[i%3];
+      res.writeHead(200,{'Content-Type':'application/json'});
+      res.end(JSON.stringify({model,status:'completed',output:[{type:'message',content:[{type:'output_text',text:answer}]}],
+        choices:[{message:{content:answer},finish_reason:'stop'}]}));
+    });
+    await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve)); t.after(()=>server.close());
+    const base='http://127.0.0.1:'+server.address().port+'/v1',bin=resolve(process.env.MIXIN_TEST_HOST);
+    const env={PATH:process.env.PATH, HOME:home,XDG_CONFIG_HOME:home,XDG_DATA_HOME:home,XDG_STATE_HOME:home,XDG_CACHE_HOME:home,
+      CODEX_HOME:join(home,'codex'),CODEX_GATEWAY_CONFIG:join(home,'config.json'),CODEX_MIXIN_NODE:process.execPath,
+      HTTP_PROXY:'http://127.0.0.1:9',HTTPS_PROXY:'http://127.0.0.1:9',NO_PROXY:'127.0.0.1,localhost'};
+    async function cli(...args){return (await run(bin,['--no-tui',...args],{env,timeout:30000})).stdout;}
+    await cli('provider','add','--preset','custom','--id','fixture','--key','public-test-placeholder','--base-url',base,'--model',model);
+    await cli('plugin','install',directory,'--json'); await cli('plugin','enable',id);
+    const probe=()=>cli('plugin','probe','--id',id,'--provider','fixture','--model',model,'--json');
+    const result=JSON.parse(await probe());
+    assert.equal(requests.length,3); assert.ok(requests.every(x=>x.b.model===model && x.auth==='Bearer public-test-placeholder'));
+    assert.equal(result.data.top_candidate,model); assert.equal(result.data.status,'ranked'); assert.deepEqual(result.health_updates??[],[]);
+    assert.deepEqual(JSON.parse(await cli('plugin','health','--json')),[]);
+    if(process.env.MIXIN_TEST_OLD_NODE){
+      env.CODEX_MIXIN_NODE=resolve(process.env.MIXIN_TEST_OLD_NODE);
+      await assert.rejects(probe(),/Node.js 22/); assert.equal(requests.length,3);
+    }
+  });
