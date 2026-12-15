@@ -1,10 +1,11 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
+  "plugin_api": { "major": 1, "min_minor": 0, "max_minor": 0 },
   "id": "model-fingerprint",
   "name": "Model Fingerprint & Degradation Detector",
-  "version": "1.2.1",
-  "description": "Streaming model probes through the local Mixin gateway with offline Dubias rankings and passive traffic monitoring.",
-  "description_zh": "通过本机 Mixin 网关流式探测模型，使用 Dubias 在本地排名，并保留被动流量基线。",
+  "version": "2.0.0",
+  "description": "Host-dispatched model probes with offline Dubias rankings and projected passive attempt monitoring.",
+  "description_zh": "由宿主发起模型探测，使用 Dubias 在本地排名，并根据经授权的请求摘要维护被动基线。",
   "author": "Edward-lyz",
   "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/model-fingerprint",
   "kinds": ["observer", "probe"],
@@ -13,19 +14,34 @@
     "entry": "index.mjs"
   },
   "capabilities": {
-    "hooks": ["on_turn_finished"],
     "probe": {
       "enabled": true,
       "max_daily_probes": 30
     }
   },
   "permissions": {
-    "net_hosts": ["127.0.0.1", "::1"],
     "secrets": "none",
     "read_body": false,
     "mutate_body": false,
     "fs_data": true
   },
+  "requires": [
+    "extensions.plan@1", "observe.attempt@1", "observe.reported_model@1", "health.suggest@1",
+    "probe.active@1", "ui.view@1", "ui.action@1", "ui.target@1"
+  ],
+  "extensions": [
+    {
+      "id": "fingerprint-attempt",
+      "type": "subscription@1",
+      "event": "attempt.finished",
+      "fields": [
+        "target.provider_id", "target.model_id", "reported_model",
+        "usage.output_tokens", "usage.reasoning_tokens",
+        "timings.ttft_ms", "timings.total_ms", "outcome.empty_reply", "outcome.error"
+      ],
+      "handler": true
+    }
+  ],
   "settings_schema": [
     {
       "key": "health_ttl_secs",
@@ -43,12 +59,17 @@
     }
   ],
   "ui": {
-    "slots": ["dashboard_card", "plugin_detail"],
+    "slots": ["dashboard_card", "plugin_detail", "model_row"],
     "actions": [
       {
         "id": "export_evidence",
         "label": "Export Evidence JSON",
         "primary": false
+      },
+      {
+        "id": "export_target_evidence",
+        "label": "Export Model Evidence JSON",
+        "requires_target_model": true
       },
       {
         "id": "reset_baselines",

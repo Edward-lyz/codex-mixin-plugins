@@ -1,0 +1,34 @@
+{
+  "schema_version": 2,
+  "plugin_api": {"major": 1, "min_minor": 0, "max_minor": 0},
+  "id": "cache-observer",
+  "name": "Cache Usage Observer",
+  "version": "1.0.0",
+  "description": "Reports cached input tokens divided by total input tokens from upstream attempt usage.",
+  "description_zh": "只读汇总上游每次尝试的缓存输入 Token 与总输入 Token，展示缓存命中占比。",
+  "kinds": ["observer"],
+  "runtime": {"kind": "declarative"},
+  "requires": ["extensions.plan@1", "observe.attempt@1", "metrics.own@1", "ui.view@1"],
+  "ui": {"slots": ["plugin_detail"]},
+  "extensions": [
+    {
+      "id": "usage",
+      "type": "subscription@1",
+      "event": "attempt.finished",
+      "fields": ["usage.input_tokens", "usage.cached_tokens"]
+    },
+    {"id": "input", "type": "counter@1", "from": "usage", "sum": "usage.input_tokens"},
+    {"id": "cached", "type": "counter@1", "from": "usage", "sum": "usage.cached_tokens"},
+    {"id": "cache-ratio", "type": "ratio@1", "numerator": "cached", "denominator": "input"},
+    {
+      "id": "cache-detail",
+      "type": "view@1",
+      "slot": "plugin_detail",
+      "cards": [
+        {"label": "Input tokens", "translations": {"zh": "输入 Token"}, "value": "input"},
+        {"label": "Cached input tokens", "translations": {"zh": "缓存输入 Token"}, "value": "cached"},
+        {"label": "Cached input share", "translations": {"zh": "缓存输入占比"}, "value": "cache-ratio", "percent": true}
+      ]
+    }
+  ]
+}

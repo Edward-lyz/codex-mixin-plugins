@@ -3,7 +3,7 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFile, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync, existsSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -19,6 +19,10 @@ const market = JSON.parse(readFileSync(join(root,'market.json'))).plugins.find(x
 const artifact = join(root, 'dist', new URL(market.download_url).pathname.split('/').pop());
 assert.equal(createHash('sha256').update(readFileSync(artifact)).digest('hex'), market.sha256);
 execFileSync('tar', ['-xzf', artifact, '-C', directory]);
+const stableDirectory = join(tmp, 'stable-package'); mkdirSync(stableDirectory);
+const stableArtifact = join(root, 'dist', new URL(market.negotiated.download_url).pathname.split('/').pop());
+assert.equal(createHash('sha256').update(readFileSync(stableArtifact)).digest('hex'), market.negotiated.sha256);
+execFileSync('tar', ['-xzf', stableArtifact, '-C', stableDirectory]);
 const read = p => JSON.parse(readFileSync(p));
 const id = 'model-fingerprint', model = 'claude-haiku-4.5';
 const { replies } = read(join(root, 'scripts/fixtures/dubias-probe.json'));
@@ -29,7 +33,7 @@ after(() => {
   finally { rmSync(tmp, { recursive: true, force: true }); }
 });
 
-function sidecar(t, binary = process.execPath, plugin = directory) {
+function sidecar(t, binary = process.execPath, plugin = directory, stable = false) {
   const home = mkdtempSync(join(tmp, 'ledger-'));
   const proc = spawn(binary, ['--require', preload, join(plugin,'index.mjs')], {
     env: { HOME: home, MIXIN_PLUGIN_DATA_DIR: home }, stdio: ['pipe','pipe','inherit'],
@@ -38,7 +42,8 @@ function sidecar(t, binary = process.execPath, plugin = directory) {
   const rl = createInterface({input: proc.stdout})[Symbol.asyncIterator]();
   let id = 0;
   async function raw(method, payload, settings={}) {
-    proc.stdin.write(JSON.stringify({jsonrpc:'2.0',id:++id,method,params:{payload,settings}})+'\n');
+    const params = method === 'plugin.handshake' ? payload : stable ? {input:payload,settings} : {payload,settings};
+    proc.stdin.write(JSON.stringify({jsonrpc:'2.0',id:++id,method,params})+'\n');
     const {value} = await rl.next(); assert.ok(value, 'sidecar exited unexpectedly');
     const message=JSON.parse(value); assert.equal(message.id,id); return message;
   }
@@ -126,7 +131,45 @@ test('actual Node 18: active plan stops before dispatch, passive UI and history 
     assert.deepEqual((await s.rpc('action.run',{action_id:'export_evidence'})).data.evidence,[]);
 });
 
-test('real Mixin CLI: packaged entrypoint -> selected loopback provider -> ranked evidence, no health effects',
+test('negotiated package preserves a byte-exact ledger, returns scoped evidence, and never opens the network', async t => {
+  const s=sidecar(t,process.execPath,stableDirectory,true);
+  const manifest=read(join(stableDirectory,'mixin-plugin.json'));
+  const api={major:1,minor:0};
+  assert.deepEqual(await s.rpc('plugin.handshake',{api,offered:[...manifest.requires,'auth.browser@1']}),{api,accepted:manifest.requires});
+  assert.equal(existsSync(join(stableDirectory,'gateway.mjs')),false);
+  const legacy={provider_id:'past',model_id:'old',method:'ModelTrace v6',status:'match'};
+  const original=JSON.stringify({baselines:{},evidence:[legacy],future:{preserve:true}},null,2)+'\n';
+  const ledger=join(s.home,'fingerprint-db.json'), backup=join(s.home,'fingerprint-db.before-stable-api-1.0.json');
+  writeFileSync(ledger,original);
+  const target={provider_id:'fixture',model_id:model}, budget={used:1,limit:30};
+  const {challenges}=await s.rpc('probe.plan',{target,budget});
+  assert.equal(challenges.length,3);
+  const probe=await s.rpc('probe.analyze',{target,budget,observations:observations(challenges)});
+  assert.equal(probe.data.top_candidate,model); assert.equal(probe.data.status,'ranked');
+  assert.equal(probe.data.target_rank,1); assert.equal(probe.health_suggestion,undefined);
+  assert.equal(readFileSync(backup,'utf8'),original);
+  assert.equal(read(ledger).future.preserve,true);
+  const event=await s.rpc('extension.attempt',{id:'fingerprint-attempt',fields:{
+    'target.provider_id':'fixture','target.model_id':'gpt-5',reported_model:'claude-opus',
+    'usage.output_tokens':10,'usage.reasoning_tokens':0,'timings.total_ms':20,'outcome.error':1,
+  }});
+  assert.deepEqual(event.health_suggestion,{status:'suspected_substitution',confidence:0.92,ttl_secs:1800,signals:['reported_model_mismatch']});
+  assert.equal(read(ledger).baselines['fixture/gpt-5'].errors,1);
+  const scoped=await s.rpc('action.run',{action_id:'export_target_evidence',target});
+  assert.deepEqual(scoped.data,{baselines:{},evidence:[probe.data]});
+  const row=await s.rpc('ui.render',{slot:'model_row',target});
+  assert.ok(!JSON.stringify(row).includes('ModelTrace'));
+  const all=await s.rpc('action.run',{action_id:'export_evidence'});
+  assert.deepEqual(all.data.evidence,[probe.data,legacy]);
+  await s.rpc('action.run',{action_id:'reset_baselines'});
+  assert.deepEqual(read(ledger).evidence,[]);
+  assert.equal(readFileSync(backup,'utf8'),original);
+  writeFileSync(ledger,'{');
+  assert.match((await s.raw('action.run',{action_id:'reset_baselines'})).error.message,/JSON/);
+  assert.equal(readFileSync(ledger,'utf8'),'{');
+});
+
+test('real Mixin CLI: both packaged entrypoints -> selected loopback provider -> ranked evidence, no health effects',
   {skip:!process.env.MIXIN_TEST_HOST}, async t=>{
     const home=mkdtempSync(join(tmp,'host-')), requests=[];
     const server=createServer(async(req,res)=>{
@@ -146,14 +189,31 @@ test('real Mixin CLI: packaged entrypoint -> selected loopback provider -> ranke
       HTTP_PROXY:'http://127.0.0.1:9',HTTPS_PROXY:'http://127.0.0.1:9',NO_PROXY:'127.0.0.1,localhost'};
     async function cli(...args){return (await run(bin,['--no-tui',...args],{env,timeout:30000})).stdout;}
     await cli('provider','add','--preset','custom','--id','fixture','--key','public-test-placeholder','--base-url',base,'--model',model);
-    await cli('plugin','install',directory,'--json'); await cli('plugin','enable',id);
+    const source=join(home,'source');
+    cpSync(directory,source,{recursive:true});
+    await cli('plugin','install',source,'--json'); await cli('plugin','enable',id);
     const probe=()=>cli('plugin','probe','--id',id,'--provider','fixture','--model',model,'--json');
     const result=JSON.parse(await probe());
     assert.equal(requests.length,3); assert.ok(requests.every(x=>x.b.model===model && x.auth==='Bearer public-test-placeholder'));
     assert.equal(result.data.top_candidate,model); assert.equal(result.data.status,'ranked'); assert.deepEqual(result.health_updates??[],[]);
     assert.deepEqual(JSON.parse(await cli('plugin','health','--json')),[]);
+    rmSync(source,{recursive:true});
+    cpSync(stableDirectory,source,{recursive:true});
+    const plan=JSON.parse(await cli('plugin','plan','--update',id,'--json'));
+    await cli('plugin','update',id,`--approve-plan=${plan.plan_digest}`,
+      ...plan.requires.map(cap=>`--grant=${cap}`), ...plan.added.map(scope=>`--grant-scope=${scope.scope_id}`),'--json');
+    assert.equal(JSON.parse(await cli('plugin','status','--json')).plugins.find(p=>p.id===id).version,market.negotiated.version);
+    const upgraded=JSON.parse(await probe());
+    assert.equal(upgraded.data.top_candidate,model); assert.equal(upgraded.data.status,'ranked');
+    assert.equal(requests.length,6);
+    assert.ok(requests.every(x=>x.b.model===model && x.auth==='Bearer public-test-placeholder'));
+    assert.deepEqual(JSON.parse(await cli('plugin','health','--json')),[]);
+    const exported=JSON.parse(await cli('plugin','action',`--id=${id}`,'--action=export_target_evidence',
+      `--params-json=${JSON.stringify({target:{provider_id:'fixture',model_id:model}})}`,'--json'));
+    assert.equal(exported.data.evidence.length,2, 'previous probe remained usable after migration');
+    await assert.rejects(cli('plugin','action',`--id=${id}`,'--action=reset_baselines','--json'),/confirm/i);
     if(process.env.MIXIN_TEST_OLD_NODE){
       env.CODEX_MIXIN_NODE=resolve(process.env.MIXIN_TEST_OLD_NODE);
-      await assert.rejects(probe(),/Node.js 22/); assert.equal(requests.length,3);
+      await assert.rejects(probe(),/Node.js 22/); assert.equal(requests.length,6);
     }
   });

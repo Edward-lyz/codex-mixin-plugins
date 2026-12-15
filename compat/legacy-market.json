@@ -1,4 +1,43 @@
 {
+  "model-fingerprint": {
+    "id": "model-fingerprint",
+    "name": "Model Fingerprint & Degradation Detector",
+    "version": "1.2.1",
+    "description": "Streaming model probes through the local Mixin gateway with offline Dubias rankings and passive traffic monitoring.",
+    "description_zh": "通过本机 Mixin 网关流式探测模型，使用 Dubias 在本地排名，并保留被动流量基线。",
+    "author": "Edward-lyz",
+    "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/model-fingerprint",
+    "kinds": ["observer", "probe"],
+    "runtime": "node_stdio",
+    "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/model-fingerprint-1.2.1.tar.gz",
+    "sha256": "e3723eaadb247b35ed380b50d5277181c25ba249ec64b52553892af9709cc544"
+  },
+  "model-health-observer": {
+    "id": "model-health-observer",
+    "name": "Model Health & Stream Guard",
+    "version": "1.0.0",
+    "description": "Pure Rust zero-process model telemetry observer (TTFT, TPOT, cache hit, errors) with automatic failover degradation and empty-reply / <think> stream guards.",
+    "description_zh": "纯 Rust 零进程模型状态观测与流式守护：实时聚合 TTFT、吐字速度、缓存命中率与连续报错，自动标记降级渠道触发故障转移，并可选拦截空回复与剥离 <think> 标签。",
+    "author": "Edward-lyz",
+    "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/model-health-observer",
+    "kinds": ["observer", "middleware"],
+    "runtime": "declarative",
+    "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/model-health-observer-1.0.0.tar.gz",
+    "sha256": "c78278e35a4dee59faa6990f039e88ed1d351610dc86e8ff9adcb2545e778f3b"
+  },
+  "stream-redaction": {
+    "id": "stream-redaction",
+    "name": "Stream Redaction Guard",
+    "version": "1.0.0",
+    "description": "Pure Rust zero-process PII and secret redaction middleware with deterministic session placeholders (prompt-cache safe) and bounded streaming restoration.",
+    "description_zh": "纯 Rust 零进程流式可逆脱敏守护：自动替换 API Key、JWT、内网 IP、手机号、邮箱与自定义正则，同一会话占位符固定不破 Prompt Cache，流式逐块无损还原。",
+    "author": "Edward-lyz",
+    "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/stream-redaction",
+    "kinds": ["middleware"],
+    "runtime": "declarative",
+    "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/stream-redaction-1.0.0.tar.gz",
+    "sha256": "9e7081ffe94e10b77ffe63357959410a3d927e2a67359c2c1b20673c12d46e09"
+  },
   "workbuddy-proxy": {
     "id": "workbuddy-proxy",
     "name": "WorkBuddy Proxy",

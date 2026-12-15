@@ -1,25 +1,36 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { analyze, plan } from './dubias.mjs';
 
 const DATA_DIR = process.env.MIXIN_PLUGIN_DATA_DIR || '.';
 const DB_PATH = join(DATA_DIR, 'fingerprint-db.json');
+const BACKUP_PATH = join(DATA_DIR, 'fingerprint-db.before-stable-api-1.0.json');
 const MAX_EVIDENCE = 100;
 
 function loadDb() {
-  try {
-    if (existsSync(DB_PATH)) {
-      return JSON.parse(readFileSync(DB_PATH, 'utf8'));
-    }
-  } catch {}
-  return { baselines: {}, evidence: [], pending_salts: {} };
+  if (!existsSync(DB_PATH)) return { baselines: {}, evidence: [], pending_salts: {} };
+  const db = JSON.parse(readFileSync(DB_PATH, 'utf8'));
+  if (!db?.baselines || typeof db.baselines !== 'object' || Array.isArray(db.baselines) || !Array.isArray(db.evidence)) {
+    throw new Error('Invalid fingerprint ledger; original retained.');
+  }
+  return db;
 }
 
 function saveDb(db) {
+  const temp = `${DB_PATH}.${randomUUID()}.tmp`;
   try {
-    writeFileSync(DB_PATH, JSON.stringify(db, null, 2), { mode: 0o600 });
-  } catch {}
+    if (existsSync(DB_PATH) && !existsSync(BACKUP_PATH)) {
+      writeFileSync(temp, readFileSync(DB_PATH), { flag: 'wx', mode: 0o600 });
+      try { linkSync(temp, BACKUP_PATH); } catch (err) { if (err.code !== 'EEXIST') throw err; }
+      unlinkSync(temp);
+    }
+    writeFileSync(temp, JSON.stringify(db, null, 2), { flag: 'wx', mode: 0o600 });
+    renameSync(temp, DB_PATH);
+  } finally {
+    if (existsSync(temp)) unlinkSync(temp);
+  }
 }
 
 function targetKey(providerId, modelId) {
@@ -39,11 +50,21 @@ function familyMismatch(requested, reported) {
   return Boolean(reqFam && repFam && reqFam !== repFam);
 }
 
-function handleTurnFinished({ settings, payload }) {
-  const turn = payload?.turn;
-  if (!turn || !turn.provider_id || !turn.upstream_model_id) {
-    return { health_updates: [] };
-  }
+function handleAttempt({ settings, input }) {
+  if (input?.id !== 'fingerprint-attempt') return {};
+  const fields = input.fields;
+  const turn = {
+    provider_id: fields?.['target.provider_id'],
+    upstream_model_id: fields?.['target.model_id'],
+    reported_model: fields?.reported_model,
+    output_tokens: fields?.['usage.output_tokens'] ?? 0,
+    reasoning_tokens: fields?.['usage.reasoning_tokens'] ?? 0,
+    total_ms: fields?.['timings.total_ms'] ?? 0,
+    ttft_ms: fields?.['timings.ttft_ms'],
+    empty_reply: fields?.['outcome.empty_reply'] === 1,
+    error: fields?.['outcome.error'] === 1,
+  };
+  if (!turn.provider_id || !turn.upstream_model_id) return {};
   const db = loadDb();
   const key = targetKey(turn.provider_id, turn.upstream_model_id);
   const b = db.baselines[key] || {
@@ -73,7 +94,7 @@ function handleTurnFinished({ settings, payload }) {
   if (settings?.strict_model_match !== false && familyMismatch(turn.upstream_model_id, turn.reported_model)) {
     status = 'suspected_substitution';
     confidence = 0.92;
-    signals.push(`reported_model_mismatch:${turn.reported_model}`);
+    signals.push('reported_model_mismatch');
   } else if (b.turns >= 5 && tps > 0 && b.avg_tps > 0) {
     if (tps > b.avg_tps * 2.5 && b.avg_reasoning_ratio > 0.25 && reasoningRatio < b.avg_reasoning_ratio * 0.25) {
       status = 'suspected_substitution';
@@ -100,38 +121,23 @@ function handleTurnFinished({ settings, payload }) {
   if (turn.empty_reply) b.empty_replies += 1;
   if (turn.error) b.errors += 1;
   if (turn.reported_model) b.last_reported_model = turn.reported_model;
-  b.last_updated_ms = turn.timestamp_ms || Date.now();
+  b.last_updated_ms = Date.now();
   db.baselines[key] = b;
   saveDb(db);
 
-  if (status === 'healthy') {
-    return { health_updates: [] };
-  }
-  const ttlMs = Number(settings?.health_ttl_secs || 1800) * 1000;
-  const now = Date.now();
-  return {
-    health_updates: [{
-      plugin_id: 'model-fingerprint',
-      provider_id: turn.provider_id,
-      model_id: turn.upstream_model_id,
-      status,
-      confidence,
-    summary: `Passive traffic anomaly: ${signals.join(', ')}`,
-      fingerprint_score: null,
-      signals,
-      updated_at_ms: now,
-      expires_at_ms: now + ttlMs,
-    }],
-  };
+  if (status === 'healthy') return {};
+  const ttl = Math.floor(Number(settings?.health_ttl_secs));
+  return { health_suggestion: { status, confidence, ttl_secs: ttl > 0 ? ttl : 1800, signals } };
 }
 
-async function handleProbeAnalyze({ payload }) {
-  const observations = Array.isArray(payload.observations) ? payload.observations : [];
-  const { summary, fields, reported_model } = await analyze({ ...payload, observations });
+async function handleProbeAnalyze({ input }) {
+  const { provider_id, model_id } = input.target;
+  const observations = Array.isArray(input.observations) ? input.observations : [];
+  const { summary, fields, reported_model } = await analyze({ model_id, observations });
   const evidenceItem = {
-    timestamp_ms: payload.timestamp_ms || Date.now(),
-    provider_id: payload.provider_id,
-    model_id: payload.model_id,
+    timestamp_ms: Date.now(),
+    provider_id,
+    model_id,
     reported_model,
     ...fields,
   };
@@ -142,17 +148,13 @@ async function handleProbeAnalyze({ payload }) {
   saveDb(db);
 
   return {
-    plugin_id: 'model-fingerprint',
-    action_id: 'run_probe',
-    ok: true,
-    message: summary,
+    summary,
     data: evidenceItem,
-    view: buildUiView(db, payload.budget_used || 0, payload.budget_limit || 30),
-    health_updates: [],
+    view: buildUiView(db, input.budget),
   };
 }
 
-function buildUiView(db, budgetUsed, budgetLimit) {
+function buildUiView(db, budget) {
   const baselines = Object.values(db.baselines || {});
   const evidence = db.evidence || [];
   const ranked = evidence.filter((entry) => entry.method === 'Dubias' && entry.status === 'ranked').length;
@@ -162,7 +164,7 @@ function buildUiView(db, budgetUsed, budgetLimit) {
       type: 'summary_cards',
       cards: [
         { label: 'Tracked Models', value: String(baselines.length), sublabel: 'Passive zero-cost', tone: 'primary' },
-        { label: 'Probe Evidence', value: String(evidence.length), sublabel: `${budgetUsed}/${budgetLimit} daily budget`, tone: 'neutral' },
+        { label: 'Probe Evidence', value: String(evidence.length), ...(budget && { sublabel: `${budget.used}/${budget.limit} daily budget` }), tone: 'neutral' },
         { label: 'Dubias rankings', value: String(ranked), sublabel: 'Closed-set, not identity', tone: 'neutral' },
       ],
     },
@@ -220,40 +222,57 @@ function buildUiView(db, budgetUsed, budgetLimit) {
   };
 }
 
-function handleAction({ payload }) {
-  const db = loadDb();
-  if (payload?.action_id === 'export_evidence') {
-    return {
-      plugin_id: 'model-fingerprint',
-      action_id: 'export_evidence',
-      ok: true,
-      message: `Exported ${db.evidence.length} evidence record(s).`,
-      data: { baselines: db.baselines, evidence: db.evidence },
-      view: buildUiView(db, 0, 30),
-      health_updates: [],
-    };
-  }
-  if (payload?.action_id === 'reset_baselines') {
-    const clean = { baselines: {}, evidence: [], pending_salts: {} };
-    saveDb(clean);
-    return {
-      plugin_id: 'model-fingerprint',
-      action_id: 'reset_baselines',
-      ok: true,
-      message: 'Cleared all passive baselines and probe evidence.',
-      view: buildUiView(clean, 0, 30),
-      health_updates: [],
-    };
-  }
-  throw new Error(`Unknown action: ${payload?.action_id}`);
+function scopedDb(db, target) {
+  if (!target?.provider_id || !target?.model_id) throw new Error('Select a provider and model.');
+  const { provider_id, model_id } = target;
+  const key = targetKey(provider_id, model_id);
+  const baseline = db.baselines[key];
+  return {
+    baselines: baseline?.provider_id === provider_id && baseline.model_id === model_id ? { [key]: baseline } : {},
+    evidence: db.evidence.filter((e) => e.provider_id === provider_id && e.model_id === model_id),
+  };
 }
 
+function handleAction({ input }) {
+  const db = loadDb();
+  if (input?.action_id === 'export_evidence' || input?.action_id === 'export_target_evidence') {
+    const selected = input.action_id === 'export_target_evidence' ? scopedDb(db, input.target) : db;
+    return {
+      ok: true,
+      message: `Exported ${selected.evidence.length} evidence record(s).`,
+      data: { baselines: selected.baselines, evidence: selected.evidence },
+      view: buildUiView(selected),
+    };
+  }
+  if (input?.action_id === 'reset_baselines') {
+    const clean = { ...db, baselines: {}, evidence: [], pending_salts: {} };
+    saveDb(clean);
+    return {
+      ok: true,
+      message: 'Cleared all passive baselines and probe evidence.',
+      view: buildUiView(clean),
+    };
+  }
+  throw new Error(`Unknown action: ${input?.action_id}`);
+}
+
+const CAPABILITIES = new Set([
+  'extensions.plan@1', 'observe.attempt@1', 'observe.reported_model@1', 'health.suggest@1',
+  'probe.active@1', 'ui.view@1', 'ui.action@1', 'ui.target@1',
+]);
 const handlers = {
-  'observer.on_turn_finished': async (params) => handleTurnFinished(params),
-  'probe.plan': (params) => plan(params, process.env.MIXIN_PLUGIN_DATA_DIR),
-  'probe.analyze': async (params) => handleProbeAnalyze(params),
-  'ui.render': async ({ payload }) => buildUiView(loadDb(), payload?.probe_budget_used || 0, 30),
-  'action.run': async (params) => handleAction(params),
+  'plugin.handshake': ({ api, offered }) => {
+    if (api?.major !== 1 || api.minor !== 0) throw new Error('Unsupported plugin API.');
+    return { api, accepted: offered.filter((cap) => CAPABILITIES.has(cap)) };
+  },
+  'extension.attempt': handleAttempt,
+  'probe.plan': plan,
+  'probe.analyze': handleProbeAnalyze,
+  'ui.render': ({ input }) => {
+    const db = loadDb();
+    return buildUiView(input?.slot === 'model_row' ? scopedDb(db, input.target) : db);
+  },
+  'action.run': handleAction,
 };
 
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
@@ -262,7 +281,7 @@ rl.on('line', async (line) => {
   let req;
   try { req = JSON.parse(line); } catch { return; }
   const id = req.id;
-  const handler = handlers[req.method];
+  const handler = Object.hasOwn(handlers, req.method) && handlers[req.method];
   if (!handler) {
     process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32601, message: `Method not found: ${req.method}` } })}\n`);
     return;

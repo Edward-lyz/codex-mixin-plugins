@@ -1,8 +1,9 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
+  "plugin_api": {"major": 1, "min_minor": 0, "max_minor": 0},
   "id": "stream-redaction",
   "name": "Stream Redaction Guard",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Pure Rust zero-process PII and secret redaction middleware with deterministic session placeholders (prompt-cache safe) and bounded streaming restoration.",
   "description_zh": "纯 Rust 零进程流式可逆脱敏守护：自动替换 API Key、JWT、内网 IP、手机号、邮箱与自定义正则，同一会话占位符固定不破 Prompt Cache，流式逐块无损还原。",
   "author": "Edward-lyz",
@@ -11,6 +12,15 @@
   "runtime": {
     "kind": "declarative"
   },
+  "requires": [
+    "extensions.plan@1",
+    "declarative.rules@1",
+    "request.policy@1",
+    "stream.policy@1",
+    "metrics.own@1",
+    "ui.view@1",
+    "operation.bind@1"
+  ],
   "capabilities": {
     "hooks": ["before_request", "on_stream_event"]
   },
@@ -88,16 +98,44 @@
     }
   ],
   "ui": {
-    "slots": ["dashboard_card", "plugin_detail"],
+    "slots": ["plugin_detail"],
     "actions": [
       {
         "id": "reset_telemetry",
         "label": "Reset Counters",
-        "primary": false
+        "primary": false,
+        "dangerous": true
       }
     ]
   },
+  "extensions": [
+    {"id": "protect", "type": "transform@1", "rule": "*"},
+    {"id": "masked", "type": "counter@1", "from": "protect.masked", "sum": "count"},
+    {"id": "restored", "type": "counter@1", "from": "protect.restored", "sum": "count"},
+    {
+      "id": "redaction-detail",
+      "type": "view@1",
+      "slot": "plugin_detail",
+      "cards": [
+        {"label": "Masked fields", "translations": {"zh": "脱敏次数"}, "value": "masked"},
+        {"label": "Restored fields", "translations": {"zh": "还原次数"}, "value": "restored"}
+      ]
+    },
+    {"id": "reset_telemetry", "type": "action@1", "effect": "metrics.reset", "targets": ["masked", "restored"]}
+  ],
   "declarative": {
+    "setting_bindings": {
+      "reversible": "reversible",
+      "rule_api_keys": "rule_api_keys",
+      "rule_github_tokens": "rule_github_tokens",
+      "rule_aws_keys": "rule_aws_keys",
+      "rule_jwt_tokens": "rule_jwt_tokens",
+      "rule_private_ipv4": "rule_private_ipv4",
+      "rule_cn_mobile": "rule_cn_mobile",
+      "custom_patterns": "custom_patterns",
+      "providers_include": "providers_include",
+      "providers_exclude": "providers_exclude"
+    },
     "redaction_rules": [
       {
         "id": "api_keys",

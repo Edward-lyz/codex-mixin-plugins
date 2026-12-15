@@ -1,8 +1,9 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
+  "plugin_api": {"major": 1, "min_minor": 0, "max_minor": 0},
   "id": "model-health-observer",
   "name": "Model Health & Stream Guard",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Pure Rust zero-process model telemetry observer (TTFT, TPOT, cache hit, errors) with automatic failover degradation and empty-reply / <think> stream guards.",
   "description_zh": "纯 Rust 零进程模型状态观测与流式守护：实时聚合 TTFT、吐字速度、缓存命中率与连续报错，自动标记降级渠道触发故障转移，并可选拦截空回复与剥离 <think> 标签。",
   "author": "Edward-lyz",
@@ -11,14 +12,25 @@
   "runtime": {
     "kind": "declarative"
   },
+  "requires": [
+    "extensions.plan@1",
+    "declarative.rules@1",
+    "request.policy@1",
+    "stream.policy@1",
+    "observe.attempt@1",
+    "health.suggest@1",
+    "metrics.own@1",
+    "ui.view@1",
+    "operation.bind@1"
+  ],
   "capabilities": {
     "hooks": ["on_stream_event", "on_turn_finished"]
   },
   "permissions": {
     "net_hosts": [],
     "secrets": "none",
-    "read_body": false,
-    "mutate_body": false,
+    "read_body": true,
+    "mutate_body": true,
     "fs_data": false
   },
   "settings_schema": [
@@ -57,21 +69,55 @@
     }
   ],
   "ui": {
-    "slots": ["dashboard_card", "plugin_detail"],
+    "slots": ["plugin_detail"],
     "actions": [
       {
         "id": "clear_health",
         "label": "Clear Health Signals",
-        "primary": false
+        "primary": false,
+        "dangerous": true
       },
       {
         "id": "reset_telemetry",
         "label": "Reset Telemetry",
-        "primary": false
+        "primary": false,
+        "dangerous": true
       }
     ]
   },
+  "extensions": [
+    {"id": "guard", "type": "transform@1", "rule": "*"},
+    {
+      "id": "attempts",
+      "type": "subscription@1",
+      "event": "attempt.finished",
+      "fields": ["count", "outcome.error", "outcome.empty_reply", "timings.ttft_ms"]
+    },
+    {"id": "attempt-count", "type": "counter@1", "from": "attempts", "sum": "count"},
+    {"id": "error-count", "type": "counter@1", "from": "attempts", "sum": "outcome.error"},
+    {"id": "empty-count", "type": "counter@1", "from": "attempts", "sum": "outcome.empty_reply"},
+    {
+      "id": "health-detail",
+      "type": "view@1",
+      "slot": "plugin_detail",
+      "cards": [
+        {"label": "Upstream attempts", "translations": {"zh": "上游尝试"}, "value": "attempt-count"},
+        {"label": "Failed attempts", "translations": {"zh": "失败尝试"}, "value": "error-count"},
+        {"label": "Empty replies", "translations": {"zh": "空回复"}, "value": "empty-count"}
+      ]
+    },
+    {"id": "clear_health", "type": "action@1", "effect": "health.clear"},
+    {"id": "reset_telemetry", "type": "action@1", "effect": "metrics.reset",
+      "targets": ["attempt-count", "error-count", "empty-count"]}
+  ],
   "declarative": {
+    "setting_bindings": {
+      "auto_degrade": "auto_degrade",
+      "failure_threshold": "failure_threshold",
+      "slow_ttft_ms": "slow_ttft_ms",
+      "guard_empty_reply": "guard_empty_reply",
+      "strip_think_tags": "strip_think_tags"
+    },
     "stream_filter": {
       "strip_think_tags": false,
       "guard_empty_reply": true

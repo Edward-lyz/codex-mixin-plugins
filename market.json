@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-10T09:36:51Z",
+  "updated_at": "2026-12-15T12:34:39Z",
   "repository": "https://github.com/Edward-lyz/codex-mixin-plugins",
   "plugins": [
     {
@@ -17,7 +17,12 @@
       ],
       "runtime": "node_stdio",
       "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/model-fingerprint-1.2.1.tar.gz",
-      "sha256": "e3723eaadb247b35ed380b50d5277181c25ba249ec64b52553892af9709cc544"
+      "sha256": "e3723eaadb247b35ed380b50d5277181c25ba249ec64b52553892af9709cc544",
+      "negotiated": {
+        "version": "2.0.0",
+        "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/model-fingerprint-2.0.0.tar.gz",
+        "sha256": "940a897466609396abb6819cdfe3ff11a9a892a9589a94382caa59ddf55ca4b0"
+      }
     },
     {
       "id": "model-health-observer",
@@ -33,7 +38,12 @@
       ],
       "runtime": "declarative",
       "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/model-health-observer-1.0.0.tar.gz",
-      "sha256": "c78278e35a4dee59faa6990f039e88ed1d351610dc86e8ff9adcb2545e778f3b"
+      "sha256": "c78278e35a4dee59faa6990f039e88ed1d351610dc86e8ff9adcb2545e778f3b",
+      "negotiated": {
+        "version": "2.0.0",
+        "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/model-health-observer-2.0.0.tar.gz",
+        "sha256": "590e1d9713902acbdd586fef5c84a734abd64e9fe66c18cc7f58eaea320798dc"
+      }
     },
     {
       "id": "stream-redaction",
@@ -48,7 +58,12 @@
       ],
       "runtime": "declarative",
       "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/stream-redaction-1.0.0.tar.gz",
-      "sha256": "9e7081ffe94e10b77ffe63357959410a3d927e2a67359c2c1b20673c12d46e09"
+      "sha256": "9e7081ffe94e10b77ffe63357959410a3d927e2a67359c2c1b20673c12d46e09",
+      "negotiated": {
+        "version": "2.0.0",
+        "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/stream-redaction-2.0.0.tar.gz",
+        "sha256": "b5e24823a5278d634348c48a7ce6e560a7ffa73c18de1e406aea47648b3b8a5f"
+      }
     },
     {
       "id": "workbuddy-proxy",
