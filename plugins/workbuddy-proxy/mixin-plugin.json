@@ -2,7 +2,7 @@
   "schema_version": 2,
   "id": "workbuddy-proxy",
   "name": "WorkBuddy Proxy",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "WorkBuddy China (CodeBuddy) & International reverse-proxy provider with native Rust streaming, model discovery, and quota reporting.",
   "description_zh": "WorkBuddy 国内版（CodeBuddy 套餐）与国际版反代 Provider：走 Rust 原生流式转发，支持 API Key / OAuth 令牌、动态模型发现与原生额度卡片。",
   "author": "Edward-lyz",
@@ -215,7 +215,7 @@
   "plugin_api": {
     "major": 1,
     "min_minor": 0,
-    "max_minor": 0
+    "max_minor": 1
   },
   "requires": [
     "provider.http@1",
@@ -225,6 +225,8 @@
     "auth.browser@1",
     "auth.refresh@1",
     "ui.view@1",
-    "ui.action@1"
+    "ui.action@1",
+    "host.log@1",
+    "host.credentials.status@1"
   ]
 }

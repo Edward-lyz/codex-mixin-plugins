@@ -1,6 +1,9 @@
 // All responses and credentials are fixtures; fetch never reaches any network.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createDispatch } from '../plugins/workbuddy-proxy/negotiated.mjs';
 import { authorizedFetch } from '../plugins/workbuddy-proxy/network.mjs';
 const caps=['provider.http@1','provider.selected_credential@1','ui.view@1','auth.browser@1','auth.refresh@1','ui.action@1'];
@@ -24,9 +27,9 @@ test('real package negotiates and prepares both regions without networking',asyn
 });
 test('synthetic sign-in and refresh bind host revision to the selected regional key',async()=>{
   const session={userId:'demo',accessToken:'NOT-REAL',expiresAt:Date.now()+360000};
-  const methods={'auth.begin':async()=>({url:'https://www.workbuddy.cn/login',state:'one'}),
-    'auth.complete':async({payload})=>{assert.equal(payload.state,'one');return session},
-    'auth.refresh':async({secrets})=>{assert.equal(JSON.parse(secrets.browser_session_cn).userId,'demo');return session}};
+  const methods={'auth.begin':async({mixin})=>{assert.equal(mixin.option('region'),'cn');return {url:'https://www.workbuddy.cn/login',state:'one'}},
+    'auth.complete':async({mixin,input})=>{assert.equal(mixin.option('region'),'cn');assert.equal(input.state,'one');return session},
+    'auth.refresh':async({mixin})=>{assert.equal(JSON.parse(mixin.credentials.get('browser_session_cn')).userId,'demo');return session}};
   const call=createDispatch(methods);await call('plugin.handshake',{api,offered:caps,grants});
   const p={call_id:'fixture',settings:{region:'cn'},input:{purpose:'browser_session_cn',credential_revision:'host-revision'}};
   const start=await call('auth.begin',p);assert.equal(start.state,'one');
@@ -45,5 +48,24 @@ test('successful RPC envelopes never forward upstream diagnostics to quota or ac
   for(const method of ['provider.fetch_quota','action.run']) {
     const result=await dispatch(method,{call_id:'fixture',input:{action_id:'refresh_quota'}});
     assert(!JSON.stringify(result).includes(row.error));assert(JSON.stringify(result).includes('credits'));
+  }
+});
+
+test('API 1.1 ignores legacy use_desktop_auth and never reads the local user directory',async()=>{
+  const home=mkdtempSync(join(tmpdir(),'workbuddy-home-'));
+  const previousHome=process.env.HOME;
+  const dir=join(home,'Library','Application Support','CodeBuddyExtension','Data','Public','auth');
+  mkdirSync(dir,{recursive:true});
+  writeFileSync(join(dir,'workbuddy-desktop.info'),JSON.stringify({accessToken:'desktop-secret-token',uid:'desktop-user'}));
+  process.env.HOME=home;
+  try{
+    const call=createDispatch();
+    await call('plugin.handshake',{api:{major:1,minor:1},offered:[...caps,'host.log@1','host.credentials.status@1'],grants,host_methods:[]});
+    await assert.rejects(
+      ()=>call('provider.prepare_request',{call_id:'fixture',settings:{region:'cn',use_desktop_auth:true},input:{reason:'request'}}),
+      (err)=>!String(err.message).includes('desktop-secret-token')&&/signed out/.test(err.message));
+  }finally{
+    if(previousHome===undefined) delete process.env.HOME; else process.env.HOME=previousHome;
+    rmSync(home,{recursive:true,force:true});
   }
 });

@@ -1,7 +1,8 @@
-import { existsSync, linkSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
+import { serve } from './mixin-sdk.mjs';
 import { analyze, plan } from './dubias.mjs';
 
 const DATA_DIR = process.env.MIXIN_PLUGIN_DATA_DIR || '.';
@@ -50,7 +51,7 @@ function familyMismatch(requested, reported) {
   return Boolean(reqFam && repFam && reqFam !== repFam);
 }
 
-function handleAttempt({ settings, input }) {
+function handleAttempt({ mixin, input }) {
   if (input?.id !== 'fingerprint-attempt') return {};
   const fields = input.fields;
   const turn = {
@@ -91,7 +92,7 @@ function handleAttempt({ settings, input }) {
   let status = 'healthy';
   let confidence = 0.8;
 
-  if (settings?.strict_model_match !== false && familyMismatch(turn.upstream_model_id, turn.reported_model)) {
+  if (mixin.option('strict_model_match') !== false && familyMismatch(turn.upstream_model_id, turn.reported_model)) {
     status = 'suspected_substitution';
     confidence = 0.92;
     signals.push('reported_model_mismatch');
@@ -126,7 +127,7 @@ function handleAttempt({ settings, input }) {
   saveDb(db);
 
   if (status === 'healthy') return {};
-  const ttl = Math.floor(Number(settings?.health_ttl_secs));
+  const ttl = Math.floor(Number(mixin.option('health_ttl_secs')));
   return { health_suggestion: { status, confidence, ttl_secs: ttl > 0 ? ttl : 1800, signals } };
 }
 
@@ -256,15 +257,13 @@ function handleAction({ input }) {
   throw new Error(`Unknown action: ${input?.action_id}`);
 }
 
-const CAPABILITIES = new Set([
+const CAPABILITIES = [
   'extensions.plan@1', 'observe.attempt@1', 'observe.reported_model@1', 'health.suggest@1',
   'probe.active@1', 'ui.view@1', 'ui.action@1', 'ui.target@1',
-]);
+  'host.log@1', 'host.credentials.status@1',
+];
+const RPC_ACTIONS = ['export_evidence', 'export_target_evidence', 'reset_baselines'];
 const handlers = {
-  'plugin.handshake': ({ api, offered }) => {
-    if (api?.major !== 1 || api.minor !== 0) throw new Error('Unsupported plugin API.');
-    return { api, accepted: offered.filter((cap) => CAPABILITIES.has(cap)) };
-  },
   'extension.attempt': handleAttempt,
   'probe.plan': plan,
   'probe.analyze': handleProbeAnalyze,
@@ -275,21 +274,12 @@ const handlers = {
   'action.run': handleAction,
 };
 
-const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
-rl.on('line', async (line) => {
-  if (!line.trim()) return;
-  let req;
-  try { req = JSON.parse(line); } catch { return; }
-  const id = req.id;
-  const handler = Object.hasOwn(handlers, req.method) && handlers[req.method];
-  if (!handler) {
-    process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32601, message: `Method not found: ${req.method}` } })}\n`);
-    return;
-  }
-  try {
-    const result = await handler(req.params || {});
-    process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, result })}\n`);
-  } catch (err) {
-    process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: err?.message || String(err) } })}\n`);
-  }
-});
+const SDK_OPTIONS = {
+  handlers,
+  capabilities: CAPABILITIES,
+  actions: RPC_ACTIONS,
+};
+
+if (process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])) {
+  serve(SDK_OPTIONS);
+}

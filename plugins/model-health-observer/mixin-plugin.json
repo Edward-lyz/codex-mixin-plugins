@@ -1,9 +1,9 @@
 {
   "schema_version": 2,
-  "plugin_api": {"major": 1, "min_minor": 0, "max_minor": 0},
+  "plugin_api": {"major": 1, "min_minor": 0, "max_minor": 1},
   "id": "model-health-observer",
   "name": "Model Health & Stream Guard",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Pure Rust zero-process model telemetry observer (TTFT, TPOT, cache hit, errors) with automatic failover degradation and empty-reply / <think> stream guards.",
   "description_zh": "纯 Rust 零进程模型状态观测与流式守护：实时聚合 TTFT、吐字速度、缓存命中率与连续报错，自动标记降级渠道触发故障转移，并可选拦截空回复与剥离 <think> 标签。",
   "author": "Edward-lyz",

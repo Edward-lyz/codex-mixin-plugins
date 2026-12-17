@@ -1,9 +1,7 @@
-import { pathToFileURL } from 'node:url';
 import { authorizedFetch } from './network.mjs';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { createInterface } from 'node:readline';
 import { beginBrowserAuth, completeBrowserAuth, refreshBrowserAuth } from './browser-auth.mjs';
 
 const DATA_DIR = process.env.MIXIN_PLUGIN_DATA_DIR || '.';
@@ -29,8 +27,8 @@ function saveState(state) {
   } catch {}
 }
 
-function resolveBaseUrl(settings, creds) {
-  const override = String(settings?.base_url_override || '').trim().replace(/\/+$/, '');
+function resolveBaseUrl(mixin, creds) {
+  const override = String(mixin.option('base_url_override') || '').trim().replace(/\/+$/, '');
   // Browser OAuth is for WorkBuddy's official endpoints only.
   if (override && creds?.mode !== 'browser_oauth') {
     // The override carries the same Authorization header as the real endpoint,
@@ -40,11 +38,11 @@ function resolveBaseUrl(settings, creds) {
     }
     return override;
   }
-  const host = String(creds?.mode === 'browser_oauth' ? creds.domain : settings?.enterprise_host || creds?.domain || '').trim().toLowerCase();
+  const host = String(creds?.mode === 'browser_oauth' ? creds.domain : mixin.option('enterprise_host') || creds?.domain || '').trim().toLowerCase();
   if (creds?.mode !== 'api_key' && /^(?!tencent\.sso\.)([a-z0-9-]+\.sso\.copilot\.tencent\.com|[a-z0-9-]+\.copilot\.qq\.com|[a-z0-9-]+\.sso\.codebuddy\.cn)$/.test(host)) {
     return `https://${host}/v2`;
   }
-  return settings?.region === 'intl' ? DEFAULT_ENDPOINTS.intl : DEFAULT_ENDPOINTS.cn;
+  return mixin.option('region') === 'intl' ? DEFAULT_ENDPOINTS.intl : DEFAULT_ENDPOINTS.cn;
 }
 
 function desktopAuthPath(region) {
@@ -89,20 +87,24 @@ function readDesktopAuth(region) {
 
 const ACCOUNT_AUTH = ['oauth', 'desktop_oauth', 'browser_oauth'];
 
-function resolveCredentials(settings, secrets, { accountOnly = false } = {}) {
-  const apiKey = accountOnly ? '' : String(secrets?.api_key || '').trim();
+function resolveCredentials(mixin, { accountOnly = false } = {}) {
+  const secret = (key) => {
+    const value = mixin.credentials.get(key);
+    return value == null ? '' : String(value);
+  };
+  const apiKey = accountOnly ? '' : secret('api_key').trim();
   if (apiKey) {
     const tail = apiKey.slice(-8);
-    const userId = String(settings?.user_id || '').trim() || `anonymous_${tail}`;
+    const userId = String(mixin.option('user_id') || '').trim() || `anonymous_${tail}`;
     return {
       mode: 'api_key',
       apiKey,
       userId,
-      enterpriseId: String(settings?.enterprise_id || '').trim() || null,
+      enterpriseId: String(mixin.option('enterprise_id') || '').trim() || null,
     };
   }
-  const region = settings?.region === 'intl' ? 'intl' : 'cn';
-  const stored = secrets?.[`browser_session_${region}`];
+  const region = mixin.option('region') === 'intl' ? 'intl' : 'cn';
+  const stored = secret(`browser_session_${region}`);
   if (stored) {
     const session = JSON.parse(stored);
     if (session.expiresAt > 0 && session.expiresAt <= Date.now()) {
@@ -113,26 +115,26 @@ function resolveCredentials(settings, secrets, { accountOnly = false } = {}) {
       enterpriseId: session.enterpriseId, domain: session.domain, expiresAt: session.expiresAt,
     };
   }
-  const accessToken = String(secrets?.access_token || '').trim().replace(/^Bearer\s+/i, '');
+  const accessToken = secret('access_token').trim().replace(/^Bearer\s+/i, '');
   if (accessToken) {
     return {
       mode: 'oauth',
       token: accessToken,
-      userId: String(settings?.user_id || '').trim() || null,
-      enterpriseId: String(settings?.enterprise_id || '').trim() || null,
+      userId: String(mixin.option('user_id') || '').trim() || null,
+      enterpriseId: String(mixin.option('enterprise_id') || '').trim() || null,
     };
   }
-  if (settings?.use_desktop_auth) {
-    const desktop = readDesktopAuth(settings?.region);
+  if (mixin.option('use_desktop_auth')) {
+    const desktop = readDesktopAuth(mixin.option('region'));
     if (desktop) return desktop;
     throw new Error('WorkBuddy Desktop is not signed in. Use Browser Sign-in or sign in to WorkBuddy Desktop.');
   }
   return { mode: 'unconfigured' };
 }
 
-function buildHeaders(creds, settings) {
+function buildHeaders(creds, mixin) {
   const headers = {
-    'User-Agent': `WorkBuddy/5.9.3 ${settings?.region === 'intl' ? 'workbuddy-ai' : 'WorkBuddy'}/5.9.3 CLI/2.165.0`,
+    'User-Agent': `WorkBuddy/5.9.3 ${mixin.option('region') === 'intl' ? 'workbuddy-ai' : 'WorkBuddy'}/5.9.3 CLI/2.165.0`,
     'X-Product': 'SaaS', 'X-IDE-Type': 'WorkBuddy', 'X-IDE-Name': 'WorkBuddy',
     'X-IDE-Version': '5.9.3', 'X-Requested-With': 'XMLHttpRequest',
     'X-Agent-Intent': 'craft', 'X-Agent-Purpose': 'conversation',
@@ -145,7 +147,7 @@ function buildHeaders(creds, settings) {
   } else if (ACCOUNT_AUTH.includes(creds.mode)) {
     headers['Authorization'] = `Bearer ${creds.token}`;
     headers['X-User-Id'] = creds.userId || '';
-    headers['X-Domain'] = creds.domain || settings?.enterprise_host || new URL(resolveBaseUrl(settings)).host;
+    headers['X-Domain'] = creds.domain || mixin.option('enterprise_host') || new URL(resolveBaseUrl(mixin)).host;
   }
   if (creds.enterpriseId) {
     headers['X-Enterprise-Id'] = creds.enterpriseId;
@@ -204,14 +206,14 @@ async function fetchJson(url, headers, timeoutMs = 8000) {
   }
 }
 
-async function handlePrepareRequest({ settings, secrets, payload }) {
-  const creds = resolveCredentials(settings, secrets);
+async function handlePrepareRequest({ mixin }) {
+  const creds = resolveCredentials(mixin);
   if (creds.mode === 'unconfigured') {
     throw new Error('WorkBuddy is signed out. Use Browser Sign-in, enable local sign-in reuse, or set an API key.');
   }
-  const baseUrl = resolveBaseUrl(settings, creds);
+  const baseUrl = resolveBaseUrl(mixin, creds);
   const url = `${baseUrl}/chat/completions`;
-  const headers = buildHeaders(creds, settings);
+  const headers = buildHeaders(creds, mixin);
   const browserTtl = creds.expiresAt ? Math.max(0, Math.floor((creds.expiresAt - Date.now()) / 1000) - 60) : 120;
   return {
     url,
@@ -222,18 +224,18 @@ async function handlePrepareRequest({ settings, secrets, payload }) {
   };
 }
 
-async function handleListModels({ settings, secrets }) {
+async function handleListModels({ mixin }) {
   const state = loadState();
-  const creds = resolveCredentials(settings, secrets);
-  const baseUrl = resolveBaseUrl(settings, creds);
+  const creds = resolveCredentials(mixin);
+  const baseUrl = resolveBaseUrl(mixin, creds);
   if (creds.mode === 'unconfigured') {
     throw new Error('WorkBuddy is signed out. Use Browser Sign-in, enable local sign-in reuse, or set an API key.');
   }
-  const headers = buildHeaders(creds, settings);
+  const headers = buildHeaders(creds, mixin);
   // A CLI-prefixed key only serves /v3/config; the plain model list needs an
   // OAuth or console key.
   const candidates =
-    creds.mode === 'api_key' && !/^c[kt]_/.test(creds.apiKey) && !settings?.base_url_override
+    creds.mode === 'api_key' && !/^c[kt]_/.test(creds.apiKey) && !mixin.option('base_url_override')
       ? []
       : [`${baseUrl.replace(/\/v2$/, '')}/v3/config`, `${baseUrl}/models`];
   const failures = [];
@@ -264,11 +266,11 @@ async function handleListModels({ settings, secrets }) {
   );
 }
 
-async function meter(settings, creds, path) {
-  const origin = resolveBaseUrl(settings, creds).replace(/\/v2$/, '');
+async function meter(mixin, creds, path) {
+  const origin = resolveBaseUrl(mixin, creds).replace(/\/v2$/, '');
   const response = await authorizedFetch("provider", `${origin}${path}`, {
     method: 'POST',
-    headers: { ...buildHeaders(creds, settings), 'Content-Type': 'application/json', Accept: 'application/json' },
+    headers: { ...buildHeaders(creds, mixin), 'Content-Type': 'application/json', Accept: 'application/json' },
     body: '{}',
     redirect: 'error',
     signal: AbortSignal.timeout(6000),
@@ -304,11 +306,11 @@ function creditsWindow(id, label, limit, used, reset) {
   };
 }
 
-async function handleFetchQuota({ settings, secrets }) {
+async function handleFetchQuota({ mixin }) {
   try {
-    const creds = resolveCredentials(settings, secrets, { accountOnly: true });
+    const creds = resolveCredentials(mixin, { accountOnly: true });
     if (creds.mode === 'unconfigured') throw new Error('Use Browser Sign-in to view WorkBuddy account credits.');
-    const summary = await meter(settings, creds, '/billing/meter/get-user-resource-summary');
+    const summary = await meter(mixin, creds, '/billing/meter/get-user-resource-summary');
     const packages = Array.isArray(summary.Packages) ? summary.Packages : [];
     const groups = Array.isArray(summary.CreditGroups) ? summary.CreditGroups.filter((group) =>
       creditAmount(group?.CycleTotalCapacity) !== null && creditAmount(group?.CycleUsedCapacity) !== null
@@ -334,7 +336,7 @@ async function handleFetchQuota({ settings, secrets }) {
     }
     if (!windows.length) {
       try {
-        const usage = await meter(settings, creds, '/billing/meter/get-enterprise-user-usage');
+        const usage = await meter(mixin, creds, '/billing/meter/get-enterprise-user-usage');
         const limit = creditAmount(usage.limitNum);
         const used = creditAmount(usage.credit);
         if (limit > 0 && used !== null) windows.push(creditsWindow('workbuddy_enterprise', 'Enterprise credits', limit, used, usage.cycleResetTime));
@@ -349,23 +351,23 @@ async function handleFetchQuota({ settings, secrets }) {
   }
 }
 
-async function checkIn(settings, secrets, claim = false) {
+async function checkIn(mixin, claim = false) {
   try {
-    const creds = resolveCredentials(settings, secrets, { accountOnly: true });
-    if (settings?.region === 'intl' || creds.enterpriseId) {
+    const creds = resolveCredentials(mixin, { accountOnly: true });
+    if (mixin.option('region') === 'intl' || creds.enterpriseId) {
       return { outcome: 'unsupported', message: 'Daily check-in is available for personal WorkBuddy China accounts.' };
     }
     if (!ACCOUNT_AUTH.includes(creds.mode)) {
       return { outcome: 'unsupported', message: 'Daily check-in requires a WorkBuddy account sign-in.' };
     }
-    const status = await meter(settings, creds, '/v2/billing/meter/checkin-activity-status');
+    const status = await meter(mixin, creds, '/v2/billing/meter/checkin-activity-status');
     if (!status.active) return { outcome: 'inactive', message: 'No daily check-in campaign is active.' };
     if (status.today_checked_in ?? status.todayCheckedIn) {
       const credit = creditAmount(status.today_credit ?? status.daily_credit);
       return { outcome: 'done', credit, message: credit ? `Already checked in today (+${credit} credits).` : 'Already checked in today.' };
     }
     if (!claim) return { outcome: 'ready', message: 'Available today (Beijing time).' };
-    const receipt = await meter(settings, creds, '/v2/billing/meter/daily-checkin');
+    const receipt = await meter(mixin, creds, '/v2/billing/meter/daily-checkin');
     const credit = creditAmount(receipt.credit);
     return { outcome: 'claimed', credit, message: credit ? `Checked in (+${credit} credits).` : 'Checked in.' };
   } catch (error) {
@@ -376,21 +378,21 @@ async function checkIn(settings, secrets, claim = false) {
   }
 }
 
-function buildUiView(settings, secrets, windows = [], daily) {
+function buildUiView(mixin, windows = [], daily) {
   const state = loadState();
   let creds;
   let authError = null;
   try {
-    creds = resolveCredentials(settings, secrets);
+    creds = resolveCredentials(mixin);
   } catch (err) {
     creds = { mode: 'error' };
     authError = err.message;
   }
-  const baseUrl = resolveBaseUrl(settings, creds);
+  const baseUrl = resolveBaseUrl(mixin, creds);
   let account = creds;
   if (creds.mode === 'api_key') {
     try {
-      account = resolveCredentials(settings, secrets, { accountOnly: true });
+      account = resolveCredentials(mixin, { accountOnly: true });
     } catch {
       account = { mode: 'error' };
     }
@@ -411,7 +413,7 @@ function buildUiView(settings, secrets, windows = [], daily) {
     {
       type: 'summary_cards',
       cards: [
-        { label: 'Inference auth', value: authLabel, sublabel: settings?.region === 'intl' ? 'International' : 'China (CodeBuddy)', tone: authTone },
+        { label: 'Inference auth', value: authLabel, sublabel: mixin.option('region') === 'intl' ? 'International' : 'China (CodeBuddy)', tone: authTone },
         { label: 'Account auth', value: accountLabel, sublabel: 'Credits and daily check-in', tone: ACCOUNT_AUTH.includes(account.mode) ? 'neutral' : 'warning' },
         {
           label: 'Catalog Models',
@@ -478,45 +480,44 @@ function buildUiView(settings, secrets, windows = [], daily) {
   };
 }
 
-async function handleAction({ settings, secrets, payload }) {
-  const actionId = payload?.action_id;
+async function handleAction({ mixin, input }) {
+  const actionId = input?.action_id;
   if (actionId === 'browser_login') {
     throw new Error('Browser Sign-in requires an updated version of Codex Mixin.');
   }
   if (actionId === 'daily_checkin' || actionId === 'refresh_quota') {
-    const params = { settings, secrets };
-    const daily = await checkIn(settings, secrets, actionId === 'daily_checkin');
-    const { windows } = await handleFetchQuota(params);
+    const daily = await checkIn(mixin, actionId === 'daily_checkin');
+    const { windows } = await handleFetchQuota({ mixin });
     const error = windows.find((window) => window.error)?.error;
     return {
       plugin_id: 'workbuddy-proxy', action_id: actionId,
       ok: actionId === 'daily_checkin' ? ['claimed', 'done'].includes(daily.outcome) : !error,
       message: actionId === 'daily_checkin' ? daily.message : error || 'WorkBuddy credits refreshed.',
       data: { windows, checkin: daily },
-      view: buildUiView(settings, secrets, windows, daily),
+      view: buildUiView(mixin, windows, daily),
     };
   }
   if (actionId === 'test_auth') {
     let error;
     let message = 'WorkBuddy accepted the account sign-in.';
     try {
-      const creds = resolveCredentials(settings, secrets);
+      const creds = resolveCredentials(mixin);
       if (creds.mode === 'unconfigured') throw new Error('No WorkBuddy credentials configured yet.');
       if (creds.mode === 'api_key') {
-        if (String(secrets?.access_token || '').trim()) {
-          const account = resolveCredentials(settings, secrets, { accountOnly: true });
-          await meter(settings, account, '/billing/meter/get-user-resource-summary');
+        if (String(mixin.credentials.get('access_token') || '').trim()) {
+          const account = resolveCredentials(mixin, { accountOnly: true });
+          await meter(mixin, account, '/billing/meter/get-user-resource-summary');
         }
-        const baseUrl = resolveBaseUrl(settings, creds);
-        const response = await fetchJson(`${baseUrl}/models`, buildHeaders(creds, settings), 6000);
+        const baseUrl = resolveBaseUrl(mixin, creds);
+        const response = await fetchJson(`${baseUrl}/models`, buildHeaders(creds, mixin), 6000);
         if (!response.ok || !parseRemoteModels(response.body).length) {
           throw new Error(`WorkBuddy did not validate this key through /models (HTTP ${response.status}). Some keys allow inference only.`);
         }
-        message = String(secrets?.access_token || '').trim()
+        message = String(mixin.credentials.get('access_token') || '').trim()
           ? 'WorkBuddy accepted the account sign-in and API key.'
           : 'WorkBuddy accepted the inference API key.';
       } else {
-        await meter(settings, creds, '/billing/meter/get-user-resource-summary');
+        await meter(mixin, creds, '/billing/meter/get-user-resource-summary');
       }
     } catch (failure) {
       error = failure.message;
@@ -526,18 +527,18 @@ async function handleAction({ settings, secrets, payload }) {
       action_id: actionId,
       ok: !error,
       message: error || message,
-      view: buildUiView(settings, secrets),
+      view: buildUiView(mixin),
     };
   }
   if (actionId === 'refresh_models') {
-    const res = await handleListModels({ settings, secrets });
+    const res = await handleListModels({ mixin });
     return {
       plugin_id: 'workbuddy-proxy',
       action_id: actionId,
       ok: true,
       message: `Discovered ${res.models.length} WorkBuddy model(s).`,
       data: { count: res.models.length },
-      view: buildUiView(settings, secrets),
+      view: buildUiView(mixin),
     };
   }
   throw new Error(`Unknown action: ${actionId}`);
@@ -550,39 +551,15 @@ export const handlers = {
   'provider.prepare_request': handlePrepareRequest,
   'provider.list_models': handleListModels,
   'provider.fetch_quota': handleFetchQuota,
-  'ui.render': async (params) => {
-    if (params.payload?.slot === 'provider_badge') return buildUiView(params.settings, params.secrets);
+  'ui.render': async ({ mixin, input }) => {
+    if (input?.slot === 'provider_badge') return buildUiView(mixin);
     const [{ windows }, daily] = await Promise.all([
-      handleFetchQuota(params),
-      checkIn(params.settings, params.secrets),
+      handleFetchQuota({ mixin }),
+      checkIn(mixin),
     ]);
-    return buildUiView(params.settings, params.secrets, windows, daily);
+    return buildUiView(mixin, windows, daily);
   },
   'action.run': handleAction,
 };
 
 export { loadState, saveState };
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
-rl.on('line', async (line) => {
-  if (!line.trim()) return;
-  let req;
-  try {
-    req = JSON.parse(line);
-  } catch {
-    return;
-  }
-  const id = req.id;
-  const handler = handlers[req.method];
-  if (!handler) {
-    process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32601, message: `Method not found: ${req.method}` } })}\n`);
-    return;
-  }
-  try {
-    const result = await handler(req.params || {});
-    process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, result })}\n`);
-  } catch (err) {
-    process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: err?.message || String(err) } })}\n`);
-  }
-});
-}

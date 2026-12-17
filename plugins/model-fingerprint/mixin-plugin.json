@@ -1,9 +1,9 @@
 {
   "schema_version": 2,
-  "plugin_api": { "major": 1, "min_minor": 0, "max_minor": 0 },
+  "plugin_api": { "major": 1, "min_minor": 0, "max_minor": 1 },
   "id": "model-fingerprint",
   "name": "Model Fingerprint & Degradation Detector",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Host-dispatched model probes with offline Dubias rankings and projected passive attempt monitoring.",
   "description_zh": "由宿主发起模型探测，使用 Dubias 在本地排名，并根据经授权的请求摘要维护被动基线。",
   "author": "Edward-lyz",
@@ -28,6 +28,10 @@
   "requires": [
     "extensions.plan@1", "observe.attempt@1", "observe.reported_model@1", "health.suggest@1",
     "probe.active@1", "ui.view@1", "ui.action@1", "ui.target@1"
+  ],
+  "optional": [
+    "host.log@1",
+    "host.credentials.status@1"
   ],
   "extensions": [
     {

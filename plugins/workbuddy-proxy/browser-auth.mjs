@@ -36,8 +36,8 @@ async function authRequest(site, path, { post = false, headers = {}, waiting, ti
   return body.data;
 }
 
-export async function beginBrowserAuth({ settings }) {
-  const site = AUTH_SITES[settings?.region === 'intl' ? 'intl' : 'cn'];
+export async function beginBrowserAuth({ mixin }) {
+  const site = AUTH_SITES[mixin.option('region') === 'intl' ? 'intl' : 'cn'];
   const response = await authRequest(site, `auth/state?platform=${site.platform}`, {
     post: true,
     headers: {
@@ -87,10 +87,10 @@ async function browserEnterpriseId(site, session, account) {
   throw new Error('WorkBuddy did not identify the enterprise selected during sign-in. Choose an account and sign in again.');
 }
 
-export async function completeBrowserAuth({ settings, payload }) {
-  const site = AUTH_SITES[settings?.region === 'intl' ? 'intl' : 'cn'];
+export async function completeBrowserAuth({ mixin, input }) {
+  const site = AUTH_SITES[mixin.option('region') === 'intl' ? 'intl' : 'cn'];
   const deadline = Date.now() + 180_000;
-  const query = `state=${encodeURIComponent(payload.state)}`;
+  const query = `state=${encodeURIComponent(input?.state)}`;
   const tokens = await poll(site, `auth/token?${query}`, 11217, deadline);
   if (typeof tokens.accessToken !== 'string' || !tokens.accessToken) {
     throw new Error('WorkBuddy did not return a sign-in token.');
@@ -110,10 +110,10 @@ export async function completeBrowserAuth({ settings, payload }) {
   };
 }
 
-export async function refreshBrowserAuth({ settings, secrets }) {
-  const region = settings?.region === 'intl' ? 'intl' : 'cn';
+export async function refreshBrowserAuth({ mixin }) {
+  const region = mixin.option('region') === 'intl' ? 'intl' : 'cn';
   const site = AUTH_SITES[region];
-  const session = JSON.parse(secrets[`browser_session_${region}`]);
+  const session = JSON.parse(mixin.credentials.get(`browser_session_${region}`));
   const tokens = await authRequest(site, 'auth/token/refresh', {
     post: true,
     headers: {
