@@ -1,0 +1,63 @@
+{
+  "schema_version": 2,
+  "plugin_api": {
+    "major": 1,
+    "min_minor": 0,
+    "max_minor": 1
+  },
+  "id": "model-price",
+  "name": "Model Price Matcher",
+  "version": "2.0.0",
+  "description": "Offline model-name matching and peak/off-peak classification, ported from magpie-models-price 2.1.27 matcher.js: match a model id against a catalog JSON array, resolve its hourly peak rule, and classify Beijing-time peak/off-peak status for DeepSeek-family models at an epoch millisecond. Reads no files and makes no network requests.",
+  "description_zh": "离线模型名匹配与峰谷判定，移植自 magpie-models-price 2.1.27 的 matcher.js：对目录 JSON 数组按归一模型名与厂商线索匹配，解析按小时峰谷规则，并按北京时间判定 DeepSeek 系模型在给定毫秒时间戳下的高峰/闲时。不读文件、不联网。",
+  "author": "Edward-lyz",
+  "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/model-price",
+  "kinds": [
+    "tools"
+  ],
+  "runtime": {
+    "kind": "node_stdio",
+    "entry": "index.mjs"
+  },
+  "capabilities": {},
+  "permissions": {
+    "secrets": "none",
+    "read_body": false,
+    "mutate_body": false,
+    "fs_data": false
+  },
+  "requires": [
+    "ui.action@1"
+  ],
+  "ui": {
+    "actions": [
+      {
+        "id": "match_model",
+        "label": "Match model price and peak status",
+        "description": "Offline: match a target model id against a catalog passed as a JSON string of price entries ({provider, model, name, cost:{input, output, cache_read, cache_write}}). Returns the cleaned name, the selected catalog entry (or null), confidence and reason, the peak rule for the matched model, and — when the rule is hourly and `at` is given — the Beijing-time peak/off-peak status at that epoch millisecond. The schema 2 host caps every string field at 4096 bytes, so keep the catalog compact.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string"
+            },
+            "catalog": {
+              "type": "string"
+            },
+            "providerId": {
+              "type": "string"
+            },
+            "at": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "target",
+            "catalog"
+          ],
+          "additionalProperties": false
+        }
+      }
+    ]
+  }
+}

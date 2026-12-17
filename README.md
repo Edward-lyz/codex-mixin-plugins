@@ -10,6 +10,9 @@ Official native plugin repository and marketplace index (`market.json`) for [cod
 | `model-fingerprint` | Model Fingerprint & Degradation Detector | `node_stdio` | `observer`, `probe` | Host-dispatched manual probes with local Dubias rankings and per-model evidence; only passive attempt anomalies can affect failover. |
 | `stream-redaction` | Stream Redaction Guard | `declarative` (Pure Rust) | `middleware` | Zero-process PII & secret redaction with session-deterministic placeholders (prompt-cache safe) and bounded 64B streaming restoration. |
 | `model-health-observer` | Model Health & Stream Guard | `declarative` (Pure Rust) | `observer`, `middleware` | Zero-process TTFT/TPOT/cache telemetry observer with auto-failover degradation, empty-reply guard, and `<think>` tag stripping. |
+| `calc` | Calc | `node_stdio` | `tools` | Exact arithmetic, unit conversion and calendar date math as `ui.action@1` actions, ported from `@magpie-community/tools-calc` 0.1.0. |
+| `model-price` | Model Price Matcher | `node_stdio` | `tools` | Offline model-name matching and Beijing-time peak/off-peak classification, ported from `magpie-models-price` 2.1.27 `matcher.js`. |
+| `provider-catalog` | Provider Model Catalogues | `node_stdio` | `tools` | Offline provider model catalogues (`fallbackModels`) of 16 channels, ported from `magpie-providers-hub` 0.13.28; no network, credentials or local stores. |
 
 ## Quick Install
 
@@ -22,22 +25,28 @@ codex-mixin plugin install workbuddy-proxy
 codex-mixin plugin install model-fingerprint
 codex-mixin plugin install stream-redaction
 codex-mixin plugin install model-health-observer
+codex-mixin plugin install calc
+codex-mixin plugin install model-price
+codex-mixin plugin install provider-catalog
 ```
 
 The market keeps the compatibility package in its standard fields, so older hosts keep installing schema 1. For the negotiated versions of [Model Fingerprint](plugins/model-fingerprint/README.md), [Stream Redaction Guard](plugins/stream-redaction/README.md) and [Model Health & Stream Guard](plugins/model-health-observer/README.md), update the CLI **and gateway** to a host that supports `extensions.plan@1`. Preview the exact candidate with `codex-mixin plugin plan <plugin-id> --json`, then approve its digest, capabilities and scope IDs on install (or update). The Desktop and Web plugin tabs can also present the approval before installing.
+
+[Calc](plugins/calc/README.md), [Model Price Matcher](plugins/model-price/README.md) and [Provider Model Catalogues](plugins/provider-catalog/README.md) are `ui.action@1` tools with no extension plan. A plain `codex-mixin plugin install <plugin-id>` installs the pinned schema 1 package (1.0.0) on every host; to install the negotiated 2.0.0 package, approve its single `ui.action@1` grant explicitly: `codex-mixin plugin install <plugin-id> --grant ui.action@1`. Both versions expose the same actions.
 
 [Cache Usage Observer](examples/cache-observer/README.md) is an installable, read-only example. It is not listed in the legacy market index because it has no schema-1 implementation.
 
 ## Submitting a Plugin
 
 1. Add `plugins/<plugin-id>/mixin-plugin.json`. A schema-2 market entry needs a previously vetted schema-1 artifact pinned in `compat/legacy-market.json`; the market preserves that artifact and lists the schema-2 artifact under `negotiated`. Put compatibility-free schema-2 examples in `examples/<plugin-id>/`.
-2. A package declaring `extensions` must use schema 2 and require `extensions.plan@1`. Validate the manifest without executing code using `codex-mixin plugin validate <directory>`.
-3. Run `python3 scripts/build_market.py` to generate `dist/<plugin-id>-<version>.tar.gz`, validate legacy pins and update `market.json` SHA-256 digests.
-4. Open a pull request.
+2. When the schema 1 source is kept in the repo, put it in `compat/legacy/<plugin-id>/` (flat package root, no `extensions`). `scripts/build_market.py` rebuilds those packages into `dist/<plugin-id>-<legacy-version>.tar.gz` and fails if the result no longer matches the SHA-256 pinned in `compat/legacy-market.json`. Pins without a source stay frozen artifacts in `dist/`.
+3. A package declaring `extensions` must use schema 2 and require `extensions.plan@1`. Validate the manifest without executing code using `codex-mixin plugin validate <directory>`.
+4. Run `python3 scripts/build_market.py` to generate `dist/<plugin-id>-<version>.tar.gz`, validate legacy pins and update `market.json` SHA-256 digests.
+5. Open a pull request.
 
 ## Plugin Author SDK (Node.js)
 
-`sdk/mixin-sdk.mjs` is the public Node SDK for plugin API 1.0 and 1.1. The two Node packages (`workbuddy-proxy`, `model-fingerprint`) ship an identical copy of `mixin-sdk.mjs` inside their plugin directory because release archives contain only `plugins/<plugin-id>/`. New Node plugins can reuse the same generic stdio entry: copy or import `sdk/mixin-sdk.mjs`, register handlers, and call `serve(options)` as the package entry.
+`sdk/mixin-sdk.mjs` is the public Node SDK for plugin API 1.0 and 1.1. The Node packages (`workbuddy-proxy`, `model-fingerprint`, `calc`, `model-price`, `provider-catalog`) ship an identical copy of `mixin-sdk.mjs` inside their plugin directory because release archives contain only `plugins/<plugin-id>/`. New Node plugins can reuse the same generic stdio entry: copy or import `sdk/mixin-sdk.mjs`, register handlers, and call `serve(options)` as the package entry.
 
 ```js
 import { serve } from './mixin-sdk.mjs';

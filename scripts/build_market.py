@@ -17,6 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PLUGINS_DIR = ROOT / "plugins"
 EXAMPLES_DIR = ROOT / "examples"
+LEGACY_DIR = ROOT / "compat" / "legacy"
 DIST_DIR = ROOT / "dist"
 REPO = "Edward-lyz/codex-mixin-plugins"
 RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/main"
@@ -62,6 +63,32 @@ def main() -> None:
         bundles = {}
         entries = []
         legacy = json.loads((ROOT / "compat" / "legacy-market.json").read_text(encoding="utf-8"))
+        # Schema 1 compatibility packages that still keep their source in the
+        # repo are rebuilt here and must match their pin byte-for-byte. Older
+        # pins without a source stay frozen artifacts read from dist/.
+        legacy_built = set()
+        for manifest_path in sorted(LEGACY_DIR.glob("*/mixin-plugin.json")) if LEGACY_DIR.is_dir() else []:
+            plugin_dir = manifest_path.parent
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            plugin_id = manifest["id"]
+            version = manifest["version"]
+            if plugin_id != plugin_dir.name or not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", plugin_id):
+                raise ValueError(f"invalid legacy package id: {manifest_path}")
+            if not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z.+-]*", version):
+                raise ValueError(f"invalid legacy package version: {manifest_path}")
+            if manifest["schema_version"] != 1 or "extensions" in manifest:
+                raise ValueError(f"compat/legacy must hold extension-free schema 1 packages: {manifest_path}")
+            record = legacy.get(plugin_id)
+            if record is None:
+                raise ValueError(f"{plugin_id}: legacy source has no pin in compat/legacy-market.json")
+            bundle_name = f"{plugin_id}-{version}.tar.gz"
+            if record["download_url"].rsplit("/", 1)[-1] != bundle_name or record["version"] != version:
+                raise ValueError(f"{plugin_id}: legacy pin does not name {bundle_name}")
+            sha256 = build_tar_gz(plugin_dir, staging / bundle_name)
+            if sha256 != record["sha256"]:
+                raise ValueError(f"{bundle_name}: rebuilt legacy bundle does not match its pin; update compat/legacy-market.json")
+            bundles[bundle_name] = sha256
+            legacy_built.add(bundle_name)
         plugin_dirs = sorted(PLUGINS_DIR.glob("*/mixin-plugin.json"))
         example_dirs = sorted(EXAMPLES_DIR.glob("*/mixin-plugin.json"))
         for manifest_path in plugin_dirs + example_dirs:
@@ -110,11 +137,14 @@ def main() -> None:
                 # negotiating host selects the additive alternative.
                 record = dict(legacy[plugin_id])
                 pinned = record["download_url"].rsplit("/", 1)[-1]
-                if pinned in bundles:
+                if pinned in bundles and pinned not in legacy_built:
                     raise ValueError(f"legacy artifact overlaps a new bundle: {pinned}")
-                archived = DIST_DIR / pinned
-                if hashlib.sha256(archived.read_bytes()).hexdigest() != record["sha256"]:
-                    raise ValueError(f"legacy artifact mismatch: {pinned}")
+                if pinned in legacy_built:
+                    archived = staging / pinned
+                else:
+                    archived = DIST_DIR / pinned
+                    if hashlib.sha256(archived.read_bytes()).hexdigest() != record["sha256"]:
+                        raise ValueError(f"legacy artifact mismatch: {pinned}")
                 with tarfile.open(archived, "r:gz") as legacy_archive:
                     with legacy_archive.extractfile("mixin-plugin.json") as legacy_manifest:
                         legacy_package = json.load(legacy_manifest)
@@ -122,7 +152,8 @@ def main() -> None:
                     raise ValueError(f"legacy artifact is not an extension-free schema 1 package: {pinned}")
                 if legacy_package["id"] != plugin_id or legacy_package["version"] != record["version"]:
                     raise ValueError(f"legacy artifact identity does not match its pin: {pinned}")
-                shutil.copyfile(archived, staging / pinned)
+                if pinned not in legacy_built:
+                    shutil.copyfile(archived, staging / pinned)
                 bundles[pinned] = record["sha256"]
                 record["negotiated"] = {key: row[key] for key in ("version", "download_url", "sha256")}
                 row = record

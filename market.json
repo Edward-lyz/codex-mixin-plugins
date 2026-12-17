@@ -1,8 +1,28 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-15T12:34:39Z",
+  "updated_at": "2026-12-17T04:17:28Z",
   "repository": "https://github.com/Edward-lyz/codex-mixin-plugins",
   "plugins": [
+    {
+      "id": "calc",
+      "name": "Calc",
+      "version": "1.0.0",
+      "description": "Exact arithmetic, unit conversion and calendar date math as Mixin actions (ui.action@1). Port of @magpie-community/tools-calc 0.1.0.",
+      "description_zh": "精确算术、单位换算与日历日期计算，作为 Mixin 动作（ui.action@1）提供；移植自 @magpie-community/tools-calc 0.1.0。",
+      "author": "Edward-lyz",
+      "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/calc",
+      "kinds": [
+        "tools"
+      ],
+      "runtime": "node_stdio",
+      "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/calc-1.0.0.tar.gz",
+      "sha256": "6a186794b5edf7d3641cebe1b06b3770ca7702e83cbd5fd92e3ac5468b4e4458",
+      "negotiated": {
+        "version": "2.0.0",
+        "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/calc-2.0.0.tar.gz",
+        "sha256": "02f50c5c0c366566391bc7fee6d9bdcd32bbc7b1171fac45016baf32ebc25333"
+      }
+    },
     {
       "id": "model-fingerprint",
       "name": "Model Fingerprint & Degradation Detector",
@@ -43,6 +63,46 @@
         "version": "2.0.0",
         "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/model-health-observer-2.0.0.tar.gz",
         "sha256": "590e1d9713902acbdd586fef5c84a734abd64e9fe66c18cc7f58eaea320798dc"
+      }
+    },
+    {
+      "id": "model-price",
+      "name": "Model Price Matcher",
+      "version": "1.0.0",
+      "description": "Offline model-name matching and peak/off-peak classification, ported from magpie-models-price 2.1.27 matcher.js: match a model id against a catalog JSON array, resolve its hourly peak rule, and classify Beijing-time peak/off-peak status for DeepSeek-family models at an epoch millisecond. Reads no files and makes no network requests.",
+      "description_zh": "离线模型名匹配与峰谷判定，移植自 magpie-models-price 2.1.27 的 matcher.js：对目录 JSON 数组按归一模型名与厂商线索匹配，解析按小时峰谷规则，并按北京时间判定 DeepSeek 系模型在给定毫秒时间戳下的高峰/闲时。不读文件、不联网。",
+      "author": "Edward-lyz",
+      "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/model-price",
+      "kinds": [
+        "tools"
+      ],
+      "runtime": "node_stdio",
+      "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/model-price-1.0.0.tar.gz",
+      "sha256": "28b2a58835bbd0f958cacd49640a3c03194e8920117f89fa036ed112d92c06e0",
+      "negotiated": {
+        "version": "2.0.0",
+        "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/model-price-2.0.0.tar.gz",
+        "sha256": "c4cb9e34bbfde9a5fd28b957415fbb8d2a6dec2d156d3e5edd287408d6c39c9a"
+      }
+    },
+    {
+      "id": "provider-catalog",
+      "name": "Provider Model Catalogues",
+      "version": "1.0.0",
+      "description": "Offline provider model catalogues ported from magpie-providers-hub 0.13.28: returns each channel's shipped fallbackModels table (id, display name, limits, capabilities) without signing in, fetching, or reading local stores.",
+      "description_zh": "离线供应商模型目录，移植自 magpie-providers-hub 0.13.28：返回各渠道自带的兜底模型表 fallbackModels（模型 id、显示名、上下文与输出上限、能力标记），不登录、不联网、不读取本机凭据或配置文件。",
+      "author": "Edward-lyz",
+      "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/provider-catalog",
+      "kinds": [
+        "tools"
+      ],
+      "runtime": "node_stdio",
+      "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/provider-catalog-1.0.0.tar.gz",
+      "sha256": "82327da0fed54045641cdfd0cc1e7f6ed8828e5677d1e43b02c5fad77b617978",
+      "negotiated": {
+        "version": "2.0.0",
+        "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/provider-catalog-2.0.0.tar.gz",
+        "sha256": "efb011df400836edff059723ca7a23560f0ee3eee3af218cdd48cc56a012b096"
       }
     },
     {

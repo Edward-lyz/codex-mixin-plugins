@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "id": "calc",
+  "name": "Calc",
+  "version": "1.0.0",
+  "description": "Exact arithmetic, unit conversion and calendar date math as Mixin actions (ui.action@1). Port of @magpie-community/tools-calc 0.1.0.",
+  "description_zh": "精确算术、单位换算与日历日期计算，作为 Mixin 动作（ui.action@1）提供；移植自 @magpie-community/tools-calc 0.1.0。",
+  "author": "Edward-lyz",
+  "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/calc",
+  "kinds": [
+    "tools"
+  ],
+  "runtime": {
+    "kind": "node_stdio",
+    "entry": "index.mjs"
+  },
+  "capabilities": {},
+  "permissions": {
+    "secrets": "none",
+    "read_body": false,
+    "mutate_body": false,
+    "fs_data": false
+  },
+  "ui": {
+    "actions": [
+      {
+        "id": "eval",
+        "label": "Evaluate expression",
+        "description": "Exact arithmetic on + - * / % ^ (or **), parentheses, decimals, 1e9, 0x/0b/0o literals, 1_000, and abs floor ceil round trunc min max gcd lcm fact."
+      },
+      {
+        "id": "convert",
+        "label": "Convert units",
+        "description": "Convert a quantity between units exactly: data, time, length, CSS, mass, angle and temperature. The value may be an expression."
+      },
+      {
+        "id": "date",
+        "label": "Date and time math",
+        "description": "Calendar date math: describe a date (ISO 8601, unix seconds/ms, or now), optionally add a duration, and optionally measure time to a second date."
+      }
+    ]
+  }
+}

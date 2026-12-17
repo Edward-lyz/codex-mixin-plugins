@@ -1,0 +1,64 @@
+{
+  "schema_version": 2,
+  "plugin_api": {
+    "major": 1,
+    "min_minor": 0,
+    "max_minor": 1
+  },
+  "id": "provider-catalog",
+  "name": "Provider Model Catalogues",
+  "version": "2.0.0",
+  "description": "Offline provider model catalogues ported from magpie-providers-hub 0.13.28: returns each channel's shipped fallbackModels table (id, display name, limits, capabilities) without signing in, fetching, or reading local stores.",
+  "description_zh": "离线供应商模型目录，移植自 magpie-providers-hub 0.13.28：返回各渠道自带的兜底模型表 fallbackModels（模型 id、显示名、上下文与输出上限、能力标记），不登录、不联网、不读取本机凭据或配置文件。",
+  "author": "Edward-lyz",
+  "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/provider-catalog",
+  "kinds": [
+    "tools"
+  ],
+  "runtime": {
+    "kind": "node_stdio",
+    "entry": "index.mjs"
+  },
+  "capabilities": {},
+  "permissions": {
+    "secrets": "none",
+    "read_body": false,
+    "mutate_body": false,
+    "fs_data": false
+  },
+  "requires": [
+    "ui.action@1"
+  ],
+  "ui": {
+    "actions": [
+      {
+        "id": "list_channels",
+        "label": "List offline provider catalogues",
+        "description": "Return every bundled channel's offline fallbackModels table (channels[].id/displayName/modelCount/models) and totals. No parameters.",
+        "input_schema": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "channel_catalog",
+        "label": "One channel's offline catalogue",
+        "description": "Return the offline fallbackModels table of one channel by its id (e.g. qiniu, astudio, today).",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "channel": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "channel"
+          ],
+          "additionalProperties": false
+        }
+      }
+    ]
+  }
+}
