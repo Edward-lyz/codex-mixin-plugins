@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { serve } from './mixin-sdk.mjs';
-import { analyze, plan } from './dubias.mjs';
+import { activeProbeAvailable, analyze, plan } from './dubias.mjs';
 
 const DATA_DIR = process.env.MIXIN_PLUGIN_DATA_DIR || '.';
 const DB_PATH = join(DATA_DIR, 'fingerprint-db.json');
@@ -51,6 +51,18 @@ function familyMismatch(requested, reported) {
   return Boolean(reqFam && repFam && reqFam !== repFam);
 }
 
+function matchesReport(mixin, key, model) {
+  if (!model) return false;
+  const reported = model.toLowerCase();
+  for (const rule of String(mixin.option('reported_model_rules') || '').split(',')) {
+    const separator = rule.indexOf('=');
+    if (separator <= 0 || rule.slice(0, separator).trim() !== key) continue;
+    const fragment = rule.slice(separator + 1).trim().toLowerCase();
+    if (fragment && reported.includes(fragment)) return true;
+  }
+  return false;
+}
+
 function handleAttempt({ mixin, input }) {
   if (input?.id !== 'fingerprint-attempt') return {};
   const fields = input.fields;
@@ -92,10 +104,13 @@ function handleAttempt({ mixin, input }) {
   let status = 'healthy';
   let confidence = 0.8;
 
-  if (mixin.option('strict_model_match') !== false && familyMismatch(turn.upstream_model_id, turn.reported_model)) {
+  // Match literal fragments only, scoped to the requested provider/model.
+  // A legitimate alias change alone should never penalize a route.
+  const flagged = matchesReport(mixin, key, turn.reported_model);
+  if (flagged || (mixin.option('strict_model_match') !== false && familyMismatch(turn.upstream_model_id, turn.reported_model))) {
     status = 'suspected_substitution';
     confidence = 0.92;
-    signals.push('reported_model_mismatch');
+    signals.push(flagged ? 'reported_model_rule' : 'reported_model_mismatch');
   } else if (b.turns >= 5 && tps > 0 && b.avg_tps > 0) {
     if (tps > b.avg_tps * 2.5 && b.avg_reasoning_ratio > 0.25 && reasoningRatio < b.avg_reasoning_ratio * 0.25) {
       status = 'suspected_substitution';
@@ -121,7 +136,13 @@ function handleAttempt({ mixin, input }) {
   }
   if (turn.empty_reply) b.empty_replies += 1;
   if (turn.error) b.errors += 1;
-  if (turn.reported_model) b.last_reported_model = turn.reported_model;
+  if (turn.reported_model) {
+    if (b.last_reported_model && b.last_reported_model !== turn.reported_model) {
+      b.previous_reported_model = b.last_reported_model;
+      b.reported_model_changes = (b.reported_model_changes ?? 0) + 1;
+    }
+    b.last_reported_model = turn.reported_model;
+  }
   b.last_updated_ms = Date.now();
   db.baselines[key] = b;
   saveDb(db);
@@ -171,6 +192,12 @@ function buildUiView(db, budget) {
     },
   ];
 
+  if (!activeProbeAvailable) {
+    blocks.push({
+      type: 'notice', tone: 'warning', title: '主动探测需要 Node.js 22 或更高版本',
+      message: '将 CODEX_MIXIN_NODE 设置为新版 Node 的绝对路径后重启 Mixin。被动观察和历史记录仍可使用。',
+    });
+  }
   if (evidence.length > 0) {
     blocks.push({
       type: 'table',
@@ -186,7 +213,7 @@ function buildUiView(db, budget) {
       ]),
     });
     blocks.push({ type: 'notice', title: 'Reading the rankings', message: '¹ Dubias probabilities compare only models in its reference bank, not their identity. Older rows retain their original method and probabilities.', tone: 'neutral' });
-  } else {
+  } else if (activeProbeAvailable) {
     blocks.push({
       type: 'notice',
       title: 'Ready to Probe',
@@ -199,14 +226,16 @@ function buildUiView(db, budget) {
     blocks.push({
       type: 'table',
       title: 'Passive Traffic Baselines',
-      columns: ['Target', 'Turns', 'Avg TTFT', 'Avg Speed', 'Reasoning Ratio', 'Last Model'],
+      columns: ['Target', 'Turns', 'Avg TTFT', 'Avg Speed', 'Reasoning Ratio', 'Reported model (changes)'],
       rows: baselines.slice(0, 15).map((b) => [
         `${b.provider_id}/${b.model_id}`,
         String(b.turns),
         b.avg_ttft_ms ? `${Math.round(b.avg_ttft_ms)}ms` : '-',
         b.avg_tps ? `${b.avg_tps.toFixed(1)} tok/s` : '-',
         `${Math.round((b.avg_reasoning_ratio || 0) * 100)}%`,
-        b.last_reported_model || '-',
+        b.previous_reported_model
+          ? `${b.previous_reported_model} → ${b.last_reported_model} (${b.reported_model_changes})`
+          : b.last_reported_model || '-',
       ]),
     });
   }
@@ -260,21 +289,41 @@ function handleAction({ input }) {
 const CAPABILITIES = [
   'extensions.plan@1', 'observe.attempt@1', 'observe.reported_model@1', 'health.suggest@1',
   'probe.active@1', 'ui.view@1', 'ui.action@1', 'ui.target@1',
-  'host.log@1', 'host.credentials.status@1',
+  'host.log@1', 'host.credentials.status@1', 'gateway.on_attempt@1',
 ];
 const RPC_ACTIONS = ['export_evidence', 'export_target_evidence', 'reset_baselines'];
 const handlers = {
   'extension.attempt': handleAttempt,
   'probe.plan': plan,
   'probe.analyze': handleProbeAnalyze,
-  'ui.render': ({ input }) => {
+  'ui.render': ({ mixin, input }) => {
     const db = loadDb();
-    return buildUiView(input?.slot === 'model_row' ? scopedDb(db, input.target) : db);
+    const view = buildUiView(input?.slot === 'model_row' ? scopedDb(db, input.target) : db);
+    if (mixin.option('reported_model_action') && mixin.option('reported_model_action') !== 'observe' && !canIntercept) {
+      view.blocks.unshift({type:'notice',tone:'warning',title:'拦截未启用',message:'宿主未授权 gateway.on_attempt，目前仅在请求结束后告警。'});
+    }
+    return view;
   },
   'action.run': handleAction,
 };
 
+let canIntercept = false;
 const SDK_OPTIONS = {
+  onHandshake({ accepted }) { canIntercept = accepted.includes('gateway.on_attempt@1'); },
+  mixin: {
+    gateway: {
+      onAttempt({ mixin, input }) {
+        const key = targetKey(input.provider_id, input.model_id);
+        if (!matchesReport(mixin, key, input.reported_model)) return mixin.gateway.accept();
+        switch (mixin.option('reported_model_action')) {
+          case 'retry': return mixin.gateway.retry();
+          case 'failover': return mixin.gateway.failover();
+          case 'reject': return mixin.gateway.reject();
+          default: return mixin.gateway.accept();
+        }
+      },
+    },
+  },
   handlers,
   capabilities: CAPABILITIES,
   actions: RPC_ACTIONS,

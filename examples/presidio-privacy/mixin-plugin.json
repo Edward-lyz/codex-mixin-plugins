@@ -1,0 +1,25 @@
+{
+  "schema_version": 2,
+  "plugin_api": {"major": 1, "min_minor": 1, "max_minor": 1},
+  "id": "presidio-privacy",
+  "name": "Presidio Privacy",
+  "version": "1.0.0",
+  "description": "Detect personal data on selected routes with a local Microsoft Presidio Analyzer. Mixin masks and restores matched spans.",
+  "description_zh": "通过本机 Microsoft Presidio Analyzer 在选定供应商路由识别个人信息，由 Mixin 遮盖和恢复匹配片段。",
+  "kinds": ["middleware"],
+  "homepage": "https://microsoft.github.io/presidio/",
+  "runtime": {"kind": "node_stdio", "entry": "index.mjs"},
+  "permissions": {
+    "read_body": true,
+    "mutate_body": false,
+    "secrets": "none",
+    "fs_data": false
+  },
+  "requires": ["privacy.detect@1"],
+  "settings_schema": [
+    {"key":"providers_include","label":"Protected provider IDs","kind":"string_list","default":[]},
+    {"key":"analyzer_url","label":"Loopback Presidio Analyzer URL","kind":"text","default":"http://127.0.0.1:5002"},
+    {"key":"language","label":"Analyzer language","kind":"text","default":"en"},
+    {"key":"min_score","label":"Minimum confidence","kind":"number","default":0.5}
+  ]
+}

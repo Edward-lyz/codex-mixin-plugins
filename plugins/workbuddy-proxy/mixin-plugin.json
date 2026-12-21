@@ -2,9 +2,9 @@
   "schema_version": 2,
   "id": "workbuddy-proxy",
   "name": "WorkBuddy Proxy",
-  "version": "2.1.0",
-  "description": "WorkBuddy China (CodeBuddy) & International reverse-proxy provider with native Rust streaming, model discovery, and quota reporting.",
-  "description_zh": "WorkBuddy 国内版（CodeBuddy 套餐）与国际版反代 Provider：走 Rust 原生流式转发，支持 API Key / OAuth 令牌、动态模型发现与原生额度卡片。",
+  "version": "2.3.0",
+  "description": "WorkBuddy China and International with browser sign-in, model discovery, credit balances and optional daily check-in for personal accounts.",
+  "description_zh": "接入 WorkBuddy 国内版和国际版，支持浏览器登录、模型发现、额度查询和个人账户自动签到。",
   "author": "Edward-lyz",
   "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/workbuddy-proxy",
   "kinds": [
@@ -86,6 +86,14 @@
       ],
       "auth.refresh": [
         "browser_session_{region}"
+      ],
+      "auth.checkin": [
+        "browser_session_{region}",
+        "access_token"
+      ],
+      "provider.account_pool": [
+        "browser_session_{region}",
+        "access_token"
       ]
     }
   },
@@ -108,6 +116,13 @@
       ]
     },
     {
+      "key": "auto_checkin",
+      "label": "自动签到 / Automatic daily check-in",
+      "description": "网关运行时为已授权的个人账户自动领取当日积分。需要浏览器会话或已授权的 OAuth，单独的 API Key 无法签到。",
+      "kind": "boolean",
+      "default": false
+    },
+    {
       "key": "api_key",
       "label": "API Key",
       "description": "Personal or CLI API key from workbuddy.cn/profile/keys or workbuddy.ai/profile/keys.",
@@ -118,7 +133,7 @@
     {
       "key": "access_token",
       "label": "OAuth Access Token (Optional)",
-      "description": "For manually configured OAuth credentials. Browser Sign-in stores its own account session.",
+      "description": "A manual OAuth token or a JSON account object with accessToken and userId. Browser Sign-in stores its own session.",
       "kind": "secret",
       "required": false,
       "placeholder": "Bearer access token"
@@ -224,6 +239,8 @@
   "optional": [
     "auth.browser@1",
     "auth.refresh@1",
+    "auth.checkin@1",
+    "provider.account_pool@1",
     "ui.view@1",
     "ui.action@1",
     "host.log@1",

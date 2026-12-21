@@ -1,6 +1,21 @@
 # WorkBuddy Proxy
 
-插件包 **2.0.0** 使用清单格式 **2**，对接首个稳定插件 API **1.0**。实验包 **1.2.1** 仍是市场默认下载项，旧宿主的包和 SHA-256 均不变。以下示例不会自动发起登录或替用户领取权益。
+插件包 **2.3.0** 支持后台签到和按请求选择账号。直接按 ID 安装的兼容包 **1.2.1** 仅支持手动签到。旧版协商宿主继续使用 **2.0.0**。新宿主需要同时支持 `auth.checkin@1` 和 `provider.account_pool@1` 才会从市场选到 2.3.0。支持某项能力不会自动授予它。
+
+## 开启自动签到
+
+1. 在插件设置中选好地区并保存，使用 **Browser Sign-in** 登录个人账户。手动 OAuth 需填写用户 ID。仅有 API Key 时只能推理。
+2. 安装时批准 `auth.checkin@1` 并授权该操作使用浏览器会话 `auth.checkin:browser_session_{region}` 或手动 OAuth `auth.checkin:access_token`。打开 **自动签到** 并保存。默认关闭，已有授权的用户也可以运行以下命令。
+
+   ```sh
+   codex-mixin plugin config set --id workbuddy-proxy --values-json '{"auto_checkin":true}'
+   ```
+
+3. 网关运行时会检查签到活动，账户有资格且当天未领取才会提交。查看详情页的最近签到记录，或点击 **Daily Check-in** 立即核实。账户、地区和北京时间日期分别计数。
+
+后台签到只使用 `auth.checkin` 获准读取的一个个人账户凭据。浏览器会话优先，手动 OAuth 可独立授权。请求准备、额度查询、刷新按钮和手动签到各自使用原有操作授权。推理可以继续使用 API Key。
+
+签到失败后 5 分钟可再试。上游明确返回无活动或无资格后，自动签到将在北京时间次日继续。手动按钮可提前重试。API 1.1 上撤销签到授权后，普通推理、额度刷新不会自动领取。仅 API 1.0 的兼容调用保留旧触发路径。
 
 ## 最小安装（中国区，手动 API Key）
 
@@ -24,12 +39,21 @@ codex-mixin plugin install workbuddy-proxy \
 --grant-origin https://www.workbuddy.cn \
 --grant-credential 'auth.complete:browser_session_{region}' \
 --grant-credential 'auth.refresh:browser_session_{region}' \
+--grant auth.checkin@1 \
+--grant-credential 'auth.checkin:browser_session_{region}' \
 --grant-credential 'provider.prepare_request:browser_session_{region}' \
 --grant-credential 'provider.list_models:browser_session_{region}' \
---grant-credential 'provider.fetch_quota:browser_session_{region}'
+--grant-credential 'provider.fetch_quota:browser_session_{region}' \
+--grant ui.action@1 \
+--grant-credential 'action.run/refresh_quota:browser_session_{region}' \
+--grant-credential 'action.run/daily_checkin:browser_session_{region}'
 ```
 
 国际区使用对应的 `https://www.workbuddy.ai` 授权页和上游来源。宿主将 `{region}` 限定到清单枚举 `cn/intl` 和相应加密凭据键。浏览器动作是 `browser_login`，续期动作是 `refresh_session`，模型同步有显式宿主绑定。登录后若同步失败只重试同步，勿重复登录。
+
+支持账号命令的宿主可用 `codex-mixin plugin account list --id workbuddy-proxy` 查看当前地区的浏览器账号档案。用 `plugin account import NAME --id workbuddy-proxy --file PATH` 导入同地区的会话 JSON，再用 `plugin account use NAME --id workbuddy-proxy` 切换。手动 OAuth 档案使用 `--purpose access_token`，文件可包含原始令牌或带 `accessToken`、`userId` 的 JSON 对象。不同用户的档案应各自保存 `userId`。切换会保留原有账号，当前激活的账号参与后台签到。
+
+要让路由插件对每个请求选择不同账号，安装时授予 `--grant provider.account_pool@1` 和 `--grant-credential 'provider.account_pool:browser_session_{region}'`，同时批准该槽用于 `provider.prepare_request`。手动 OAuth 也可分别批准 `provider.account_pool:access_token` 与 `provider.prepare_request:access_token`。路由未明确选中席位时继续使用当前激活档案。
 
 普通插件动作另需 `--grant ui.action@1` 与对应作用域，例如只为查询额度批准 `--grant-credential 'action.run/refresh_quota:browser_session_{region}'`。不批准的凭据不会传给该动作。详情页只展示本地摘要，不因查看而发起网络查询。显式网络操作仅限批准来源且不自动跟随重定向。企业自定义端点须先审查精确来源和授权，不接收通配地址。独立 CLI 运行 Node 18+；Desktop 可使用自带 Node。
 

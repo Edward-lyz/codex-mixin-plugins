@@ -1,5 +1,9 @@
 // Only explicit active probes load the SDK and its frozen local reference data.
 import { fileURLToPath } from 'node:url';
+import { MixinError } from './mixin-sdk.mjs';
+
+// Dubias needs Node 22, while the passive observer also runs on Node 18.
+export const activeProbeAvailable = Number(process.versions.node.split('.')[0]) >= 22;
 
 const DATA = fileURLToPath(new URL('./vendor/dubias/data/', import.meta.url));
 const VERSION = '0.2.2';
@@ -8,8 +12,8 @@ const SUCCESS = new Set(['stop', 'end_turn', 'stop_sequence', 'completed']); // 
 let loading;
 
 function engine() {
-  if (Number(process.versions.node.split('.')[0]) < 22) {
-    throw new Error('Dubias active probes require Node.js 22 or newer. Set CODEX_MIXIN_NODE to a supported Node binary and restart Mixin. Passive monitoring and saved evidence are still available.');
+  if (!activeProbeAvailable) {
+    throw new MixinError('runtime_unavailable', 'Dubias active probes require Node.js 22 or newer. Set CODEX_MIXIN_NODE to a supported Node binary and restart Mixin. Passive monitoring and saved evidence are still available.');
   }
   return loading ??= import('./vendor/dubias/sdk.mjs').then(async ({ generateChallenges, loadDetector }) =>
     ({ generateChallenges, detector: await loadDetector({ source: DATA }) })

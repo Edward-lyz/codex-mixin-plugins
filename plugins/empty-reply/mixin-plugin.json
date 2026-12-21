@@ -1,0 +1,18 @@
+{
+  "schema_version": 2,
+  "plugin_api": {"major": 1, "min_minor": 1, "max_minor": 1},
+  "id": "empty-reply",
+  "name": "Empty Reply Guard",
+  "version": "1.0.0",
+  "description": "Catch empty or reasoning-only answers. Keep tool calls, refusals and truncated responses. No automatic replay.",
+  "description_zh": "拦截空回复和只含推理的回复，保留工具调用、拒答与截断结果。插件不会自动重发。",
+  "author": "magpie-community contributors / Codex Mixin",
+  "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/empty-reply",
+  "kinds": ["middleware"],
+  "runtime": {"kind": "node_stdio", "entry": "index.mjs"},
+  "requires": ["gateway.on_event@1"],
+  "permissions": {"read_body": true, "mutate_body": true, "secrets": "none", "fs_data": false},
+  "settings_schema": [
+    {"key": "providers_include", "label": "生效供应商 / Provider IDs", "kind": "string_list", "default": [], "description": "留空代表所有供应商。填写实际供应商 ID 可缩小范围。"}
+  ]
+}

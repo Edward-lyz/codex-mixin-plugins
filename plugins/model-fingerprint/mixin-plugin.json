@@ -3,9 +3,9 @@
   "plugin_api": { "major": 1, "min_minor": 0, "max_minor": 1 },
   "id": "model-fingerprint",
   "name": "Model Fingerprint & Degradation Detector",
-  "version": "2.1.0",
-  "description": "Host-dispatched model probes with offline Dubias rankings and projected passive attempt monitoring.",
-  "description_zh": "由宿主发起模型探测，使用 Dubias 在本地排名，并根据经授权的请求摘要维护被动基线。",
+  "version": "2.3.0",
+  "description": "Compare local Dubias rankings and upstream model names. Optionally retry, fail over or reject a matching reply before delivery.",
+  "description_zh": "查看返回模型名变化，按名称规则在交付前重试一次、切换目标或拒绝，并可用 Dubias 手动探测。",
   "author": "Edward-lyz",
   "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/model-fingerprint",
   "kinds": ["observer", "probe"],
@@ -30,6 +30,7 @@
     "probe.active@1", "ui.view@1", "ui.action@1", "ui.target@1"
   ],
   "optional": [
+    "gateway.on_attempt@1",
     "host.log@1",
     "host.credentials.status@1"
   ],
@@ -53,6 +54,27 @@
       "description": "How long a degraded/suspected signal stays active in failover routing before auto-expiring.",
       "kind": "number",
       "default": 1800
+    },
+    {
+      "key": "reported_model_rules",
+      "label": "返回模型名告警 / Reported model alerts",
+      "description": "格式为 provider/model=返回名称片段，多条用英文逗号分隔。仅匹配指定目标，忽略名称片段大小写。",
+      "placeholder": "oneapi/opus-5.5=channel-b",
+      "kind": "text",
+      "required": false
+    },
+    {
+      "key": "reported_model_action",
+      "label": "命中返回名称规则时",
+      "description": "拦截需授权 gateway.on_attempt。重试可能再次计费，最多额外请求一次。只有交付前读到的名称可拦截。",
+      "kind": "select",
+      "default": "observe",
+      "options": [
+        {"value":"observe","label":"仅告警"},
+        {"value":"retry","label":"丢弃并重试一次"},
+        {"value":"failover","label":"切换下一个已配置目标"},
+        {"value":"reject","label":"拒绝本次响应"}
+      ]
     },
     {
       "key": "strict_model_match",

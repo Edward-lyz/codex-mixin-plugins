@@ -1,0 +1,18 @@
+{
+  "schema_version": 2,
+  "plugin_api": {"major": 1, "min_minor": 1, "max_minor": 1},
+  "id": "model-map",
+  "name": "Model Map",
+  "version": "1.0.0",
+  "description": "Map a requested model to another enabled model of the same provider by exact name or pattern. Preserve the client alias.",
+  "description_zh": "按名称或正则替换请求模型，限同一供应商的已启用模型。客户端保留原名，默认不改写。",
+  "author": "magpie-community contributors / Codex Mixin",
+  "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/model-map",
+  "kinds": ["middleware"],
+  "runtime": {"kind": "node_stdio", "entry": "index.mjs"},
+  "requires": ["gateway.on_begin@1", "gateway.model_map@1"],
+  "permissions": {"read_body": true, "mutate_body": true, "secrets": "none", "fs_data": false},
+  "settings_schema": [
+    {"key": "mapping", "label": "模型映射 / Model mapping", "kind": "string_list", "default": [], "description": "每项为 原模型=目标模型，使用 Mixin 目录中的完整名称。可使用 /正则/=替换值。目标模型价格可能不同。", "placeholder": "small-demo=large-demo"}
+  ]
+}

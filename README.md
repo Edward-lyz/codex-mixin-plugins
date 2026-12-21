@@ -4,15 +4,21 @@ Official native plugin repository and marketplace index (`market.json`) for [cod
 
 ## Official Plugins
 
-| Plugin ID | Name | Runtime | Kinds | Description |
-| --- | --- | --- | --- | --- |
-| `workbuddy-proxy` | WorkBuddy Proxy | `node_stdio` | `provider` | WorkBuddy China (CodeBuddy) & International reverse-proxy provider with Rust native HTTP/SSE fast-path, live model discovery, and quota reporting. |
-| `model-fingerprint` | Model Fingerprint & Degradation Detector | `node_stdio` | `observer`, `probe` | Host-dispatched manual probes with local Dubias rankings and per-model evidence; only passive attempt anomalies can affect failover. |
-| `stream-redaction` | Stream Redaction Guard | `declarative` (Pure Rust) | `middleware` | Zero-process PII & secret redaction with session-deterministic placeholders (prompt-cache safe) and bounded 64B streaming restoration. |
-| `model-health-observer` | Model Health & Stream Guard | `declarative` (Pure Rust) | `observer`, `middleware` | Zero-process TTFT/TPOT/cache telemetry observer with auto-failover degradation, empty-reply guard, and `<think>` tag stripping. |
-| `calc` | Calc | `node_stdio` | `tools` | Exact arithmetic, unit conversion and calendar date math as `ui.action@1` actions, ported from `@magpie-community/tools-calc` 0.1.0. |
-| `model-price` | Model Price Matcher | `node_stdio` | `tools` | Offline model-name matching and Beijing-time peak/off-peak classification, ported from `magpie-models-price` 2.1.27 `matcher.js`. |
-| `provider-catalog` | Provider Model Catalogues | `node_stdio` | `tools` | Offline provider model catalogues (`fallbackModels`) of 16 channels, ported from `magpie-providers-hub` 0.13.28; no network, credentials or local stores. |
+### 按使用场景选择
+
+| 需求 | 插件 | 使用方式 |
+| --- | --- | --- |
+| 接入 WorkBuddy、领取每日积分 | [WorkBuddy Proxy](plugins/workbuddy-proxy/README.md) | 选择 2.3 版，登录个人账户，授予签到及对应凭据权限并打开自动签到。网关运行即可，无需发起对话。 |
+| 拦截上游返回的指定模型名 | [Model Fingerprint](plugins/model-fingerprint/README.md) | 2.3 版支持首次交付前重试一次、切换备用目标或拒绝。默认只记录和告警。 |
+| 隐藏发往上游的敏感信息 | [Stream Redaction](plugins/stream-redaction/README.md) | 先核对正文读写权限与替换规则。 |
+| 识别只有推理、没有答案的回复 | [Empty Reply Guard](plugins/empty-reply/README.md) | 将空回复标记为失败，保留工具调用、拒答和截断结果。 |
+| 客户端保留原名，实际切换模型 | [Model Map](plugins/model-map/README.md) | 按名称或正则映射至同供应商已启用模型。默认不改写。 |
+| 中转站拒绝没有 `required` 的工具 | [Tool Schema Compatibility](plugins/required-array/README.md) | 给对象参数补缺失的空数组，保留已有必填约束。 |
+| 按供应商或模型管理加速档位 | [Service Tier Policy](plugins/service-tier/README.md) | 透传、移除、拦截或指定服务档位。默认透传。 |
+
+**安装前先看版本。** 双版本插件直接按 ID 安装会选择兼容包。使用新版时，在桌面端预览权限并确认，或按各插件说明使用 CLI。已有安装可运行 `codex-mixin plugin plan --update <plugin-id> --json` 核对来源、版本和授权。仅提供新版的插件需要支持 `negotiated_plugins` 的宿主。
+
+后四个插件移植自 [Magpie Community](https://github.com/magpie-community/plugins/tree/93faba4957195665fac4b986369d57ec1d551708/packages)。每个包都包含原版中间件、上游许可和 Mixin 入口。点击插件名称查看安装命令与授权范围。
 
 ## Quick Install
 
@@ -20,33 +26,32 @@ Official native plugin repository and marketplace index (`market.json`) for [cod
 # Browse the market
 codex-mixin plugin market
 
-# Install compatibility artifacts (no schema-2 plan approval)
-codex-mixin plugin install workbuddy-proxy
-codex-mixin plugin install model-fingerprint
-codex-mixin plugin install stream-redaction
-codex-mixin plugin install model-health-observer
-codex-mixin plugin install calc
-codex-mixin plugin install model-price
-codex-mixin plugin install provider-catalog
+# Inspect the empty reply guard, then grant access to response events
+codex-mixin plugin plan empty-reply --json
+codex-mixin plugin install empty-reply --grant gateway.on_event@1
 ```
 
-The market keeps the compatibility package in its standard fields, so older hosts keep installing schema 1. For the negotiated versions of [Model Fingerprint](plugins/model-fingerprint/README.md), [Stream Redaction Guard](plugins/stream-redaction/README.md) and [Model Health & Stream Guard](plugins/model-health-observer/README.md), update the CLI **and gateway** to a host that supports `extensions.plan@1`. Preview the exact candidate with `codex-mixin plugin plan <plugin-id> --json`, then approve its digest, capabilities and scope IDs on install (or update). The Desktop and Web plugin tabs can also present the approval before installing.
+The legacy catalog keeps `workbuddy-proxy`, `model-fingerprint` and `stream-redaction`. The four Magpie ports use `negotiated_plugins` and require API 1.1. Check the CLI **and gateway** with `interface --json`. Review the exact package with `codex-mixin plugin plan <plugin-id> --json`, then approve its digest, capabilities and scopes.
 
-[Calc](plugins/calc/README.md), [Model Price Matcher](plugins/model-price/README.md) and [Provider Model Catalogues](plugins/provider-catalog/README.md) are `ui.action@1` tools with no extension plan. A plain `codex-mixin plugin install <plugin-id>` installs the pinned schema 1 package (1.0.0) on every host; to install the negotiated 2.0.0 package, approve its single `ui.action@1` grant explicitly: `codex-mixin plugin install <plugin-id> --grant ui.action@1`. Both versions expose the same actions.
+When a newer manifest introduces credential methods that an older schema-2 host cannot parse, keep its working artifact in `negotiated` and provide a `capability_upgrade` with a nonempty list of required host features. The host selects the candidate before approval. This never grants any permission. WorkBuddy keeps 1.2.1 for legacy installs, 2.0.0 for older negotiated hosts, and 2.3.0 for hosts that support both `auth.checkin@1` and `provider.account_pool@1`.
 
-[Cache Usage Observer](examples/cache-observer/README.md) is an installable, read-only example. It is not listed in the legacy market index because it has no schema-1 implementation.
+Unlisted packages are available as [local examples](examples/). Installed copies keep working. The build preserves previously published archive links using [frozen digests](compat/archived-artifacts.json). Delisted IDs no longer resolve through market search or update.
 
 ## Submitting a Plugin
 
-1. Add `plugins/<plugin-id>/mixin-plugin.json`. A schema-2 market entry needs a previously vetted schema-1 artifact pinned in `compat/legacy-market.json`; the market preserves that artifact and lists the schema-2 artifact under `negotiated`. Put compatibility-free schema-2 examples in `examples/<plugin-id>/`.
+1. Add `plugins/<plugin-id>/mixin-plugin.json`. A schema-2 plugin with a verified schema-1 pin keeps the compatibility fields and publishes its modern package under `negotiated`. A new schema-2 plugin with no legacy pin goes in `negotiated_plugins` automatically. Keep unlisted examples in `examples/`.
 2. When the schema 1 source is kept in the repo, put it in `compat/legacy/<plugin-id>/` (flat package root, no `extensions`). `scripts/build_market.py` rebuilds those packages into `dist/<plugin-id>-<legacy-version>.tar.gz` and fails if the result no longer matches the SHA-256 pinned in `compat/legacy-market.json`. Pins without a source stay frozen artifacts in `dist/`.
 3. A package declaring `extensions` must use schema 2 and require `extensions.plan@1`. Validate the manifest without executing code using `codex-mixin plugin validate <directory>`.
-4. Run `python3 scripts/build_market.py` to generate `dist/<plugin-id>-<version>.tar.gz`, validate legacy pins and update `market.json` SHA-256 digests.
+4. Run `python3 scripts/build_market.py` to generate `dist/<plugin-id>-<version>.tar.gz`, validate legacy pins and update `market.json` SHA-256 digests. Run `python3 scripts/build_market.py --check` to verify the published files against the source without modifying them.
 5. Open a pull request.
 
 ## Plugin Author SDK (Node.js)
 
-`sdk/mixin-sdk.mjs` is the public Node SDK for plugin API 1.0 and 1.1. The Node packages (`workbuddy-proxy`, `model-fingerprint`, `calc`, `model-price`, `provider-catalog`) ship an identical copy of `mixin-sdk.mjs` inside their plugin directory because release archives contain only `plugins/<plugin-id>/`. New Node plugins can reuse the same generic stdio entry: copy or import `sdk/mixin-sdk.mjs`, register handlers, and call `serve(options)` as the package entry.
+For existing gateway modules, see the [Magpie, OpenCode and Pi adapter guide](sdk/COMPATIBILITY.md). The Magpie adapter runs reviewed JavaScript middleware and asynchronous request hooks within a Mixin package. The four upstream compatibility fixtures are pinned and exercised with a real gateway.
+
+`sdk/mixin-sdk.mjs` is the public Node SDK for plugin API 1.0 and 1.1. Each Node package ships an identical copy in its plugin directory. Register handlers and call `serve(options)` from the package entry.
+
+Use `serve({ mixin: { gateway: { onAttempt } } })` to register a callback. Inside the callback use `mixin.gateway.retry()` to ask the host to replay. The manifest lists `gateway.on_attempt@1` for approval. Exact method-to-grant mappings are available in the SDK's `pluginApi.callbacks` and the host's `interface --json` under `plugin_platform.callback_methods`. Old `handlers` entries work alongside the nested form. Register each method once.
 
 ```js
 import { serve } from './mixin-sdk.mjs';
@@ -154,8 +159,8 @@ serve({
 - Reverse capabilities and host method names: `host.models.load@1` ↔ `host.models.load`, `host.models.tag@1` ↔ `host.models.tag`, `host.usage.report@1` ↔ `host.usage.report`. The SDK only offers/accepts these capabilities during `plugin.handshake` when `activate` is a function; declaring them without `activate` leaves them out of `accepted`. Each call requires plugin API 1.1, an accepted capability, and the matching `host_methods` entry.
 - `mixin.load(provider, loads)` returns `{ accepted }`; `mixin.tag(provider, tags)` returns `{ accepted }`; `mixin.usage(provider, call)` returns `{ duplicate }`. Reverse params are `{ activation_id, provider, loads }`, `{ activation_id, provider, tags }`, and `{ activation_id, provider, call }` with no `call_id`.
 - Use the manifest's provider ID and a synced, selected model. Inspect reports in `codex-mixin plugin status --json` under `plugin_reports`, separately from gateway usage. Generate a unique `eventId` per event and reuse it only when retrying that event. The host keeps up to 512 distinct IDs per installation and grant revision across process restarts. It rejects new events with `rate_limited` when full rather than risking duplicate billing by evicting old IDs.
-- The activation mixin is frozen and exposes only `option`, `options`, `config.get` (read-only snapshot built from `settings` plus `defaults`), `load`, `tag`, and `usage`. It does not expose credentials, account, auth, read, log, or handler status helpers.
+- The activation facade exposes non-secret configuration and reporting. With `host.reports.accounts@1` and a separately approved credential slot, `mixin.accounts(provider)` enumerates opaque references and `mixin.account(provider)` gives the active one. Use `mixin.load(provider, loads, {account})`, `mixin.tag(provider, tags, {account})` or `mixin.usage(provider, {...call, account})` for account-specific reports.
 - `loads` must be a plain object mapping model name to a non-negative finite number or `null`; `tags` must be a plain object mapping model name to a string or `null`. Arrays, non-plain objects, blank model names, and out-of-range values throw `invalid_input` locally.
 - Reporting is bound to the notification's `provider_id`: another provider throws `permission_denied`, and a blank/non-string provider throws `invalid_input`, both locally without a reverse call. `usage` accepts only `{ eventId, model, kind, input?, output?, cacheRead?, cacheWrite?, ms?, status? }`; unknown fields, non-object calls, blank `eventId`/`model`/`kind`, counters that are not non-negative integers, and a `status` outside integer `0`–`65535` or `ok`/`error`/`cancelled` throw `invalid_input` locally.
 - Re-activation or disconnect aborts the previous/current `signal` and ends that mixin (`call_expired`); the SDK sets no timer for `load_ttl_ms`. Ordinary handler helpers and the 1.0 handshake/1.1 handler semantics are unchanged.
-- Existing package checks: `node scripts/test_mixin_sdk.mjs` and `node scripts/test_workbuddy_contract.mjs`.
+- Run `MIXIN_TEST_HOST=/path/to/codex-mixin node --test scripts/test_*.mjs` with Node 22 or newer. Set `MIXIN_TEST_OLD_NODE` to a Node 18 executable for the older runtime checks. The [optional compatibility adapters](sdk/COMPATIBILITY.md) accept explicitly selected local OpenCode v1 and Pi modules.

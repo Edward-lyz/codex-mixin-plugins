@@ -1,0 +1,15 @@
+{
+  "schema_version": 2,
+  "plugin_api": {"major": 1, "min_minor": 1, "max_minor": 1},
+  "id": "required-array",
+  "name": "Tool Schema Compatibility",
+  "version": "1.0.0",
+  "description": "Fill missing required arrays in object tool schemas for strict relays. Preserve all existing required fields.",
+  "description_zh": "修复中转站因工具参数缺少 required 数组而拒绝请求的问题。只补空数组，保留原有必填项。",
+  "author": "magpie-community contributors / Codex Mixin",
+  "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/required-array",
+  "kinds": ["middleware"],
+  "runtime": {"kind": "node_stdio", "entry": "index.mjs"},
+  "requires": ["gateway.on_begin@1", "gateway.request_options@1"],
+  "permissions": {"read_body": true, "mutate_body": true, "secrets": "none", "fs_data": false}
+}

@@ -1,0 +1,13 @@
+{
+  "cache-observer-1.0.0.tar.gz": "8d7302bc0dbc22ec9408472554242e38b1b813510dd371c503766b634be0ca1e",
+  "calc-1.0.0.tar.gz": "6a186794b5edf7d3641cebe1b06b3770ca7702e83cbd5fd92e3ac5468b4e4458",
+  "calc-2.0.0.tar.gz": "02f50c5c0c366566391bc7fee6d9bdcd32bbc7b1171fac45016baf32ebc25333",
+  "model-fingerprint-2.0.0.tar.gz": "940a897466609396abb6819cdfe3ff11a9a892a9589a94382caa59ddf55ca4b0",
+  "model-health-observer-1.0.0.tar.gz": "c78278e35a4dee59faa6990f039e88ed1d351610dc86e8ff9adcb2545e778f3b",
+  "model-health-observer-2.0.0.tar.gz": "590e1d9713902acbdd586fef5c84a734abd64e9fe66c18cc7f58eaea320798dc",
+  "model-price-1.0.0.tar.gz": "28b2a58835bbd0f958cacd49640a3c03194e8920117f89fa036ed112d92c06e0",
+  "model-price-2.0.0.tar.gz": "c4cb9e34bbfde9a5fd28b957415fbb8d2a6dec2d156d3e5edd287408d6c39c9a",
+  "provider-catalog-1.0.0.tar.gz": "82327da0fed54045641cdfd0cc1e7f6ed8828e5677d1e43b02c5fad77b617978",
+  "provider-catalog-2.0.0.tar.gz": "efb011df400836edff059723ca7a23560f0ee3eee3af218cdd48cc56a012b096",
+  "stream-redaction-2.0.0.tar.gz": "b5e24823a5278d634348c48a7ce6e560a7ffa73c18de1e406aea47648b3b8a5f"
+}

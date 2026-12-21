@@ -169,6 +169,31 @@ test('negotiated package preserves a byte-exact ledger, returns scoped evidence,
   assert.equal(readFileSync(ledger,'utf8'),'{');
 });
 
+test('reported model changes stay scoped to one target and only explicit fragments flag same-family variants',async t=>{
+  const s=sidecar(t,process.execPath,stableDirectory,true);
+  const manifest=read(join(stableDirectory,'mixin-plugin.json'));
+  await s.rpc('plugin.handshake',{api:{major:1,minor:0},offered:manifest.requires});
+  const settings={reported_model_rules:'oneapi/opus-5.5=channel-b,other/opus-5.5='};
+  const fields={'target.provider_id':'oneapi','target.model_id':'opus-5.5'};
+  const attempt={id:'fingerprint-attempt',fields};
+  for(const reported of ['opus-channel-a',null,'opus-channel-a','opus-CHANNEL-B','opus-channel-a']){
+    fields.reported_model=reported;
+    const result=await s.rpc('extension.attempt',attempt,settings);
+    if(reported==='opus-CHANNEL-B') assert.deepEqual(result.health_suggestion?.signals,['reported_model_rule']);
+    else assert.equal(result.health_suggestion,undefined);
+  }
+  fields.reported_model='opus-channel-b';
+  fields['target.provider_id']='other';
+  assert.deepEqual(await s.rpc('extension.attempt',attempt,settings),{});
+  const {data}=await s.rpc('action.run',{action_id:'export_evidence'});
+  const b=data.baselines['oneapi/opus-5.5'];
+  assert.equal(b.reported_model_changes,2);
+  assert.equal(b.previous_reported_model,'opus-CHANNEL-B');
+  assert.equal(b.last_reported_model,'opus-channel-a');
+  const view=await s.rpc('ui.render',{slot:'plugin_detail'});
+  assert.ok(JSON.stringify(view).includes('opus-CHANNEL-B'));
+});
+
 test('real Mixin CLI: both packaged entrypoints -> selected loopback provider -> ranked evidence, no health effects',
   {skip:!process.env.MIXIN_TEST_HOST}, async t=>{
     const home=mkdtempSync(join(tmp,'host-')), requests=[];
@@ -214,6 +239,12 @@ test('real Mixin CLI: both packaged entrypoints -> selected loopback provider ->
     await assert.rejects(cli('plugin','action',`--id=${id}`,'--action=reset_baselines','--json'),/confirm/i);
     if(process.env.MIXIN_TEST_OLD_NODE){
       env.CODEX_MIXIN_NODE=resolve(process.env.MIXIN_TEST_OLD_NODE);
-      await assert.rejects(probe(),/Node.js 22/); assert.equal(requests.length,6);
+      // Negotiated RPC errors carry a safe code. Guidance lives in the view.
+      await assert.rejects(probe(),/runtime_unavailable/);
+      assert.equal(requests.length,6);
+      const view=await cli('plugin','view',id,'--slot','plugin_detail','--json');
+      assert.match(view,/Node\.js 22/);
+      assert.match(view,/CODEX_MIXIN_NODE/);
+      assert.doesNotMatch(view,/Ready to Probe/);
     }
   });

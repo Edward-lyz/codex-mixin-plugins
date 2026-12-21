@@ -1,15 +1,242 @@
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createPlugin, MixinError } from '../sdk/mixin-sdk.mjs';
+import { createPlugin, MixinError, actionTools, pluginApi } from '../sdk/mixin-sdk.mjs';
+
+test('SDK negotiates the callback and reverse-call surface advertised by the target CLI',
+  {skip:!process.env.MIXIN_TEST_HOST},async t=>{
+    const home=mkdtempSync(join(tmpdir(),'mixin-sdk-contract-'));
+    t.after(()=>rmSync(home,{recursive:true,force:true}));
+    const env={PATH:process.env.PATH,HOME:home,CODEX_HOME:join(home,'codex'),CODEX_GATEWAY_CONFIG:join(home,'config.json'),
+      XDG_CONFIG_HOME:home,XDG_DATA_HOME:home,XDG_STATE_HOME:home,CODEX_GATEWAY_SERVICE_ID:'sdk-contract'};
+    const platform=JSON.parse(execFileSync(process.env.MIXIN_TEST_HOST,['--no-tui','interface','--json'],{env})).plugin_platform;
+    if(!platform.callback_methods) {t.skip('older host has no callback discovery');return;}
+    assert.equal(platform.implemented_capabilities.length,new Set(platform.implemented_capabilities).size);
+    assert.deepEqual(platform.callback_methods,pluginApi.callbacks);
+    assert.deepEqual(platform.host_methods.slice().sort(),Object.keys(pluginApi.host).sort());
+    const offered=platform.implemented_capabilities;
+    const handlers=Object.fromEntries(Object.keys(pluginApi.callbacks).filter(name=>name!=='provider.fetch_read')
+      .map(name=>[name,async()=>({})]));
+    const rpc=createPlugin({handlers,capabilities:offered,activate:async()=>{}});
+    const reply=await rpc('plugin.handshake',{api:{major:1,minor:1},offered,host_methods:platform.host_methods});
+    assert.deepEqual(reply.implemented_methods.sort(),Object.keys(platform.callback_methods).sort());
+    // Legacy raw RPC names alone do not verify the public mixin.xxx contract.
+    const mixin={};
+    for(const [wire,handler] of Object.entries(handlers)){
+      const [ns,method]=wire.split('.');
+      const author=wire==='agent.render_patches'?'connect':method.replace(/_([a-z])/g,(_,letter)=>letter.toUpperCase());
+      const group=mixin[ns]??={};
+      assert.ok(!Object.hasOwn(group,author),wire);
+      group[author]=handler;
+    }
+    const authorRpc=createPlugin({mixin});
+    const negotiated=await authorRpc('plugin.handshake',{api:{major:1,minor:1},offered,host_methods:platform.host_methods});
+    assert.deepEqual(negotiated.implemented_methods.sort(),reply.implemented_methods);
+    for(const grant of ['gateway.model_map@1','gateway.request_options@1']) assert.ok(negotiated.accepted.includes(grant));
+    const v10=await createPlugin({mixin})('plugin.handshake',{api:{major:1,minor:0},offered});
+    assert.ok(!v10.accepted.some(grant=>grant.startsWith('gateway.')));
+    for(const grant of [...Object.values(pluginApi.callbacks),...Object.values(pluginApi.host)])
+      assert.ok(reply.accepted.includes(grant),grant);
+  });
+
+test('opt-in action tools preserve integer and UTF-8 bounds and reject credential-bearing actions',async()=>{
+  const schema={type:'object',additionalProperties:false,properties:{n:{type:'integer'},s:{type:'string'}}};
+  const m={ui:{actions:[{id:'test',input_schema:schema}]}};
+  const tools=actionTools(m,['test'],async()=>({ok:true,data:{ok:true}}));
+  const invoke=args=>tools.call({input:{name:'test',arguments:args}});
+  assert.deepEqual((await invoke({n:5})).structuredContent,{ok:true});
+  assert.ok((await invoke({n:0.3})).isError);
+  assert.ok((await invoke({s:'中'.repeat(1366)})).isError);
+  m.permissions={credentials:{'action.run/test':['secret']}};
+  assert.throws(()=>actionTools(m,['test'],()=>{}),/eligible/);
+});
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const SDK_URL = pathToFileURL(join(ROOT, 'sdk', 'mixin-sdk.mjs')).href;
+
+test('vendor CLI progress belongs only to the active install call',async()=>{
+  const seen=[];
+  let late;
+  const dispatch=createPlugin({mixin:{auth:{
+    cliInstalled({progress}){assert.equal(progress,undefined);return {}},
+    cliInstall({progress}){late=progress;progress(4,10);assert.throws(()=>progress(20,10));return {}},
+  }},transport:{notify:(method,data)=>seen.push({method,data})}});
+  const negotiated=await dispatch('plugin.handshake',{api:{major:1,minor:1},offered:['auth.vendor_cli@1']});
+  assert.deepEqual(negotiated.implemented_methods.sort(),['auth.cli_install','auth.cli_installed']);
+  await dispatch('auth.cli_installed',{call_id:'check'});
+  await dispatch('auth.cli_install',{call_id:'install'});
+  assert.deepEqual(seen,[{method:'plugin.cli_progress',data:{call_id:'install',done:4,total:10}}]);
+  assert.throws(()=>late(5,10),{code:'call_expired'});
+});
+
+test('cancelling a fetch after its headers closes exactly its own body and releases its call ID', async () => {
+  const events=[];
+  const rpc=createPlugin({mixin:{provider:{fetch({signal,input}) {
+    signal.addEventListener('abort',()=>events.push('abort '+input.id),{once:true});
+    return new Response(new ReadableStream({cancel(){events.push('close '+input.id)}}));
+  }}}});
+  await rpc('plugin.handshake',{api:{major:1,minor:1},offered:['provider.fetch@1']});
+  const open=(call_id,id)=>rpc('provider.fetch',{call_id,input:{id}});
+  await open('a','first');
+  await open('b','second');
+  await rpc('plugin.cancelled',{call_id:'unrelated'});
+  assert.deepEqual(events,[]);
+  await rpc('plugin.cancelled',{call_id:'a'});
+  assert.deepEqual(events,['abort first','close first']);
+  await assert.rejects(open('b','duplicate'),{code:'rate_limited'});
+  await open('a','third');
+  await rpc('provider.fetch_close',{id:'first'});
+  await rpc('provider.fetch_close',{id:'third'});
+  await rpc('plugin.cancelled',{call_id:'b'});
+  assert.deepEqual(events,['abort first','close first','abort third','close third','abort second','close second']);
+});
+
+test('mixin callbacks negotiate only granted methods, including nested camelCase and scoped decisions', async () => {
+  const options = { mixin: {
+    gateway: { onAttempt: ({mixin, input}) => input.reported_model === 'bad' ? mixin.gateway.retry() : mixin.gateway.accept() },
+    auth: { checkin: () => ({outcome:'done'}) },
+    tool: { list: () => ({tools:[]}) },
+  }};
+  const rpc = createPlugin(options);
+  const api={major:1,minor:1};
+  const offered=['gateway.on_attempt@1','auth.checkin@1','gateway.on_event@1'];
+  const r=await rpc('plugin.handshake',{api,offered});
+  assert.deepEqual(r.accepted,offered.slice(0,2));
+  assert.deepEqual(r.implemented_methods.sort(),['auth.checkin','gateway.on_attempt']);
+  assert.deepEqual(await rpc('gateway.on_attempt',{call_id:'one',input:{reported_model:'bad'}}),{decision:'retry'});
+  assert.deepEqual(await rpc('gateway.on_attempt',{call_id:'two',input:{reported_model:'good'}}),{decision:'accept'});
+  await assert.rejects(rpc('tool.list',{call_id:'no-grant'}),{code:'permission_denied'});
+  assert.throws(()=>createPlugin({...options,handlers:{'gateway.on_attempt':()=>({})}}),/duplicate/);
+  assert.throws(()=>createPlugin({mixin:{gateway:{onAttemp:()=>({})}}}),/unknown/);
+  const old=await createPlugin(options)('plugin.handshake',{api:{major:1,minor:0},offered});
+  assert.deepEqual(old.accepted,[]);
+});
+
+test('Magpie middleware maps to unique mixin callbacks and isolates interleaved request state', async () => {
+  const { magpieGateway }=await import('../sdk/magpie-gateway.mjs');
+  const observed=[];
+  const options=magpieGateway({
+    onRequest(body,ctx) {
+      if (body.input==='forbidden') return ctx.reject(403,'redacted');
+      ctx.state.text=body.input;
+      return {...body,instructions:ctx.options.prefix};
+    },
+    onAccount(account,ctx) { if(account.ref==='skip') return {skip:true}; ctx.state.ref=account.ref; },
+    onProvider(body,ctx) { return {...body,instructions:ctx.provider.id+'/'+ctx.state.ref}; },
+    events:['response.output_text.delta'],
+    onEvent(event,ctx) {
+      if (event.type!=='response.output_text.delta') throw Error('filter');
+      return event.delta==='hide' ? null : {...event,delta:ctx.state.text};
+    },
+    onResponse(body,ctx) { return {...body,marker:ctx.state.text}; },
+    onUsage(row,opts) { observed.push([row.provider,row.cacheRead,opts.prefix]); },
+    strategies:{ reverse:{order:(_pool,seats)=>seats.map((_,i)=>seats.length-1-i)} },
+  });
+  const rpc=createPlugin(options);
+  const offered=['on_begin','on_account','on_provider','on_event','on_response','on_route','on_usage'].map(n=>'gateway.'+n+'@1');
+  const result=await rpc('plugin.handshake',{api:{major:1,minor:1},offered});
+  assert.deepEqual(result.accepted,offered);
+  let seq=0;
+  const states=new Map();
+  const invoke=async(op,id,input={})=>{
+    const {state,...result}=await rpc('gateway.'+op,{call_id:String(++seq),settings:{prefix:'opt',route_strategy:'reverse'},
+      input:{request_id:id,provider_id:'test',stream:id!=='json',state:states.get(id),...input}});
+    if (state!==undefined) states.set(id, JSON.parse(JSON.stringify(state)));
+    return result;
+  };
+  assert.deepEqual(await invoke('on_begin','deny',{body:{input:'forbidden'}}),{deny:true});
+  for(const id of ['first','second','json']){
+    assert.equal((await invoke('on_begin',id,{body:{input:id}})).body.instructions,'opt');
+  }
+  assert.deepEqual(await invoke('on_account','first',{account_ref:'skip'}),{skip:true});
+  await invoke('on_account','first',{account_ref:'seat'});
+  assert.equal((await invoke('on_provider','first',{body:{}})).body.instructions,'test/seat');
+  const event=(id,delta)=>invoke('on_event',id,{body:{type:'response.output_text.delta',delta}});
+  assert.equal((await event('second','keep')).body.delta,'second');
+  assert.deepEqual(await event('second','hide'),{drop:true});
+  assert.equal((await event('first','keep')).body.delta,'first');
+  assert.deepEqual(await invoke('on_event','first',{body:{type:'response.created'}}),{});
+  assert.equal((await invoke('on_response','json',{body:{status:'completed'}})).body.marker,'json');
+  assert.deepEqual(await invoke('on_route','first',{source:'pool',seats:[{target:'a'},{target:'b'}]}),{order:[1,0]});
+  await invoke('on_usage',undefined,{cache_read_tokens:7});
+  assert.deepEqual(observed,[['test',7,'opt']]);
+  const hook=createPlugin(magpieGateway({onRequest(b,ctx){ctx.state.tag='tag';},onResponse(reply,ctx){
+    observed.push([reply.id,ctx.state.tag,ctx.request.input,ctx.success]);
+  }},{kind:'hooks'}));
+  await hook('plugin.handshake',{api:{major:1,minor:1},offered:['gateway.on_begin@1','gateway.on_finish@1']});
+  const {state}=await hook('gateway.on_begin',{call_id:'request',input:{request_id:'j',body:{input:'abc'}}});
+  await hook('gateway.on_finish',{call_id:'finish',input:{request_id:'j',state,request:{input:'abc'},response:{id:'r'},success:true}});
+  assert.deepEqual(observed.at(-1),['r','tag','abc',true]);
+});
+
+test('curated Magpie plugins handle empty streams, mapping, tiers and tool schemas through the real SDK', async t=>{
+  const { readFileSync }=await import('node:fs');
+  const entry=async id=>{
+    const home=join(ROOT,'plugins',id);
+    const manifest=JSON.parse(readFileSync(join(home,'mixin-plugin.json')));
+    const sidecar=startHarness([join(home,manifest.runtime.entry)]);
+    t.after(()=>sidecar.close());
+    const hs=await sidecar.request('plugin.handshake',{api:{major:1,minor:1},offered:manifest.requires});
+    assert.deepEqual(hs.result.accepted,manifest.requires);
+    let state;
+    return async (method,body,settings={},extra={})=>{
+      const result=await sidecar.request('gateway.'+method,{
+        call_id:'invocation',settings,input:{request_id:'round',provider_id:'demo',model_id:'m',protocol:'responses',body,state,...extra},
+      });
+      assert.ok(!result.error,JSON.stringify(result.error));
+      if (Object.hasOwn(result.result,'state')) state=result.result.state;
+      return result.result;
+    };
+  };
+  const end={type:'response.completed',response:{status:'completed',output:[]}};
+  for (const [event,fail] of [
+    [{type:'response.output_text.delta',delta:' \n'},true],
+    [{type:'response.reasoning_summary_text.delta',delta:'reasoning'},true],
+    [{type:'response.output_text.delta',delta:'answer'},false],
+    [{type:'response.function_call_arguments.delta',delta:'{}'},false],
+    [{type:'response.output_item.done',item:{type:'web_search_call'}},false],
+    [{type:'response.content_part.added',part:{type:'refusal',refusal:'no'}},false],
+    [{type:'response.refusal.delta',delta:'no'},false],
+  ]) {
+    const empty=await entry('empty-reply');
+    await empty('on_event',event);
+    assert.equal((await empty('on_event',end)).fail,fail?'empty_reply':undefined,event.type);
+  }
+  const empty=await entry('empty-reply');
+  for(const body of [
+    {type:'response.incomplete',response:{status:'incomplete'}},
+    {...end,response:{status:'incomplete',output:[]}},
+    {...end,response:{status:'completed',output:[{type:'message',content:[{type:'output_text',text:'visible'}]}]}},
+  ]) assert.equal((await empty('on_event',body)).fail,undefined);
+  assert.equal((await empty('on_event',end,{providers_include:['other']})).fail,undefined);
+  const map=await entry('model-map');
+  const input={model:'m-demo',input:'keep'};
+  assert.deepEqual(await map('on_begin',input),{});
+  assert.deepEqual((await map('on_begin',input,{mapping:['m-demo=n-demo','n-demo=v-demo']})).body,{...input,model:'v-demo'});
+  assert.equal((await map('on_begin',input,{mapping:['/^m-(.*)$/=v-$1']})).body.model,'v-demo');
+  assert.deepEqual(await map('on_begin',input,{mapping:['malformed']}),{});
+  const tier=await entry('service-tier');
+  assert.deepEqual(await tier('on_begin',input),{});
+  assert.deepEqual(await tier('on_begin',{...input,service_tier:'flex'},{policy:'block'}),{deny:true});
+  assert.deepEqual((await tier('on_begin',{...input,service_tier:'priority'},{policy:'filter'})).body,input);
+  assert.deepEqual(await tier('on_provider',input,{policy:'force_priority',provider:'other'}),{});
+  assert.equal((await tier('on_provider',input,{policy:'force_priority',provider:'demo'})).body.service_tier,'priority');
+  assert.deepEqual(await tier('on_begin',input,{policy:'force_priority'},{protocol:'gemini'}),{});
+  const normalize=await entry('required-array');
+  const parameters={type:'object',properties:{child:{type:'object',properties:{}}},required:['child']};
+  const tools=[{type:'function',name:'test',parameters}];
+  const actual=(await normalize('on_begin',{...input,tools})).body.tools[0].parameters;
+  assert.deepEqual(actual.required,['child']);
+  assert.deepEqual(actual.properties.child.required,[]);
+  assert.deepEqual(await normalize('on_begin',input),{});
+});
 
 function startHarness(args, { env = {}, hooks = {} } = {}) {
   const child = spawn(process.execPath, args, {
@@ -166,6 +393,7 @@ test('createPlugin adapters expose mixin helpers, provider binding and safe reve
   assert.deepEqual(handshake, {
     api: { major: 1, minor: 1 },
     accepted: caps,
+    supports_cancel: true,
     implemented_methods: ['ui.render', 'action.run'],
     implemented_actions: ['go'],
   });
@@ -513,6 +741,7 @@ test('serve stdio dispatches gateway.on_request on 1.1 and refuses it on a 1.0 h
   assert.deepEqual(handshake.result, {
     api: { major: 1, minor: 1 },
     accepted: ['gateway.on_request@1'],
+    supports_cancel: true,
     implemented_methods: ['gateway.on_request'],
     implemented_actions: [],
   });
@@ -547,6 +776,114 @@ test('serve stdio dispatches gateway.on_request on 1.1 and refuses it on a 1.0 h
   assert.deepEqual(legacyHandshake.result, { api: { major: 1, minor: 0 }, accepted: [] });
   const refused = await legacy.request('gateway.on_request', { call_id: 'gw-legacy-1', input });
   assert.deepEqual(refused.error.data, { code: 'permission_denied', retryable: false });
+});
+
+test('serve stdio cancels only the named API 1.1 request and frees capacity', async (t) => {
+  const code = `
+    import { serve } from ${JSON.stringify(SDK_URL)};
+    let observed;
+    serve({capabilities:['ui.view@1'],handlers:{
+      'ui.render': async ({mixin, input, signal}) => {
+        if (input.status) return {observed, same:signal === mixin.signal, aborted:signal.aborted};
+        observed = 'started';
+        await new Promise(resolve => signal.addEventListener('abort', () => {
+          observed = 'aborted';
+          resolve();
+        }, {once:true}));
+        return {unexpected:true};
+      },
+    }});
+  `;
+  const harness = startHarness(['--input-type=module', '-e', code]);
+  t.after(() => harness.close());
+  const handshake = await harness.request('plugin.handshake', {
+    api: {major: 1, minor: 1}, offered: ['ui.view@1'], limits: {max_in_flight: 2},
+  });
+  assert.equal(handshake.result.supports_cancel, true);
+  const long = harness.request('ui.render', {call_id:'long'});
+  const status = (id) => harness.request('ui.render', {call_id:id,input:{status:true}});
+  assert.deepEqual((await status('before')).result, {observed:'started',same:true,aborted:false});
+  harness.write({jsonrpc:'2.0',method:'plugin.cancelled',params:{call_id:'unrelated'}});
+  assert.equal((await status('unrelated')).result.observed, 'started');
+  harness.write({jsonrpc:'2.0',method:'plugin.cancelled',params:{call_id:'long'}});
+  assert.equal((await long).error.data.code, 'call_expired');
+  assert.deepEqual((await status('after')).result, {observed:'aborted',same:true,aborted:false});
+});
+
+test('offline catalogue and model matcher expose only explicitly registered read-only tools',async t=>{
+  for(const [id,name,args] of [
+    ['provider-catalog','channel_catalog',{channel:'qiniu'}],
+    ['model-price','match_model',{target:'m1',catalog:JSON.stringify([{model:'m1',provider:'demo',cost:{input:1,output:2}}])}],
+  ]) {
+    const child=startHarness([join(ROOT,'examples',id,'index.mjs')]);
+    t.after(()=>child.close());
+    const offered=['ui.action@1','tool.list@1','tool.call@1'];
+    const reply=await child.request('plugin.handshake',{api:{major:1,minor:1},offered});
+    assert.deepEqual(reply.result.accepted,offered);
+    const listing=await child.request('tool.list',{call_id:'tools'});
+    assert.ok(listing.result.tools.some(tool=>tool.name===name));
+    const action=await child.request('action.run',{call_id:'action',input:{action_id:name,input:args}});
+    const tool=await child.request('tool.call',{call_id:'invoke',input:{name,arguments:args}});
+    assert.equal(action.result.ok,true, id+' '+action.result.message);
+    if(id==='model-price'){
+      const bad=await child.request('action.run',{call_id:'bad',input:{action_id:name,input:{target:'m1',catalog:'[{"model":"m1"}]'}}});
+      assert.equal(bad.result.ok,false);
+      assert.match(bad.result.message,/catalog.*cost/);
+    }
+    assert.deepEqual(tool.result.structuredContent,action.result.data);
+    assert.equal((await child.request('tool.call',{call_id:'invalid',input:{name:'unknown',arguments:{}}})).result.isError,true);
+  }
+});
+
+test('Calc exposes agent tools while preserving its host action', async (t) => {
+  const harness = startHarness([join(ROOT, 'examples', 'calc', 'index.mjs')]);
+  t.after(() => harness.close());
+  const api = {major: 1, minor: 1};
+  const offered = ['ui.action@1', 'tool.list@1', 'tool.call@1'];
+  assert.deepEqual((await harness.request('plugin.handshake', {api, offered})).result.accepted, offered);
+  const list = await harness.request('tool.list', {call_id: 'list'});
+  assert.deepEqual(list.result.tools.map(tool => tool.name), ['eval', 'convert', 'date']);
+  assert.equal(list.result.tools[0].inputSchema.additionalProperties, false);
+  const input = {expression: '0.1+0.2'};
+  const tool = await harness.request('tool.call', {call_id: 'tool', input: {name: 'eval', arguments: input}});
+  assert.equal(tool.result.content[0].type, 'text');
+  const action = await harness.request('action.run', {call_id: 'action', input: {action_id: 'eval', input}});
+  assert.equal(action.result.ok, true);
+  assert.deepEqual(tool.result.structuredContent, action.result.data);
+  const invalid = await harness.request('tool.call', {call_id: 'invalid', input: {name: 'eval', arguments: {expression: 1}}});
+  assert.equal(invalid.result.isError, true);
+});
+
+test('Presidio adapter preserves Unicode range boundaries and rejects nonlocal analyzer URLs', async (t) => {
+  const seen = [];
+  const analyzer = createServer(async (request, response) => {
+    let data = '';
+    for await (const chunk of request) data += chunk;
+    const payload = JSON.parse(data);
+    seen.push({path: request.url, payload});
+    response.setHeader('content-type', 'application/json');
+    response.end(JSON.stringify([
+      {start:2,end:5,entity_type:'PERSON',score:0.9},
+      {start:0,end:1,entity_type:'PERSON',score:0.1},
+    ]));
+  }).listen(0, '127.0.0.1');
+  t.after(() => analyzer.close());
+  await once(analyzer, 'listening');
+  const harness = startHarness([join(ROOT, 'examples', 'presidio-privacy', 'index.mjs')]);
+  t.after(() => harness.close());
+  const caps = ['privacy.detect@1'];
+  const handshake = await harness.request('plugin.handshake', {api: {major:1,minor:1}, offered:caps});
+  assert.deepEqual(handshake.result.implemented_methods, ['privacy.detect']);
+  const input = {provider_id:'test', texts:['🐈 Ada']};
+  const settings = {analyzer_url:`http://127.0.0.1:${analyzer.address().port}`,language:'en',min_score:0.5};
+  const good = await harness.request('privacy.detect', {call_id:'good',settings,input});
+  assert.deepEqual(good.result.detections, [{index:0,start:5,end:8,label:'PERSON'}]);
+  assert.deepEqual(seen, [{path:'/analyze',payload:{text:'🐈 Ada',language:'en',score_threshold:0.5}}]);
+  const bad = await harness.request('privacy.detect', {
+    call_id:'bad', settings:{...settings,analyzer_url:'http://192.168.1.10:5002'},input,
+  });
+  assert.equal(bad.error.data.code, 'invalid_input');
+  assert.equal(seen.length, 1);
 });
 
 test('serve stdio forwards explicit boolean committed only in API 1.1 error data', async (t) => {
@@ -1087,6 +1424,47 @@ test('serve plugin.activated runs activate with frozen read-only config and prov
   }
 });
 
+test('serve activation reports only separately approved opaque account refs', async t => {
+  const active = 'acct_' + 'a'.repeat(32);
+  const archive = 'acct_' + 'b'.repeat(32);
+  const caps = ['ui.view@1', 'host.models.load@1', 'host.models.tag@1',
+    'host.usage.report@1', 'host.reports.accounts@1'];
+  const pluginCode = `
+      import { serve } from ${JSON.stringify(SDK_URL)};
+      let state;
+      serve({
+        capabilities: ${JSON.stringify(caps)},
+        handlers: { 'ui.render': () => state },
+        async activate({mixin}) {
+          const account = mixin.account();
+          const accounts = mixin.accounts('demo');
+          const out = { account, accounts, credentials: typeof mixin.credentials };
+          await mixin.load('demo', { m1: 50 }, { account });
+          await mixin.tag('demo', { m1: 'archived' }, { account: accounts[1] });
+          await mixin.usage('demo', {eventId:'one',model:'m1',kind:'external',account});
+          for (const [name, provider, id] of [['bad_account','demo','acct_fake'],['bad_provider','other',account]]) {
+            try { await mixin.load(provider, { m1: 20 }, { account:id }); }
+            catch (e) { out[name] = e.code; }
+          }
+          state = out;
+        },
+      });
+  `;
+  const harness = startHarness(['--input-type=module', '-e', pluginCode], {
+    hooks: { onReverse() { return { result: { accepted: 1 } }; } },
+  });
+  t.after(() => harness.close());
+  await harness.request('plugin.handshake', {api:{major:1,minor:1},offered:caps,
+    host_methods:['host.models.load','host.models.tag','host.usage.report']});
+  harness.write({jsonrpc:'2.0',method:'plugin.activated',params:{activation_id:'account-activation',
+    provider_id:'demo',account_ref:active,accounts:[active,archive],settings:{}}});
+  const state = await pollUi(harness, 'demo', 'state', result => Boolean(result?.account), 'account activation');
+  assert.deepEqual(state,{account:active,accounts:[active,archive],credentials:'undefined',
+    bad_account:'permission_denied',bad_provider:'permission_denied'});
+  assert.deepEqual(harness.reverse.map(entry => entry.params.account),[active,archive,active]);
+  assert.equal('account' in harness.reverse[2].params.call,false);
+});
+
 test('serve activation rejects unnegotiated reporting and outlives load_ttl_ms', async (t) => {
   const pluginCode = `
     import { serve } from ${JSON.stringify(SDK_URL)};
@@ -1555,3 +1933,153 @@ test('auth lock helpers fail closed on API 1.0 and unnegotiated auth host method
   assert.equal(guarded.remove.code, 'missing_capability');
   assert.equal(calls.length, 0);
 });
+
+test('optional OpenCode v1 adapter imports a local package and delegates only granted callbacks', async (t) => {
+  const {writeFileSync}=await import('node:fs');
+  const {createOpenCodeV1}=await import('../sdk/opencode-v1.mjs');
+  const dir=mkdtempSync(join(tmpdir(),'mixin-opencode-fixture-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  writeFileSync(join(dir,'package.json'),JSON.stringify({name:'offline-opencode-adapter',type:'module'}));
+  const entry=join(dir,'index.js');
+  writeFileSync(entry,`
+export default async ({client}) => ({
+  config(config){config.provider.demo={models:{one:{id:'one',name:'One',limit:{context:2000,output:150}}}};},
+  provider:{id:'demo',async models(info){ if (!(await client.config.get()).data.enabled) throw Error('missing options'); return info.models; }},
+  auth:{provider:'demo',
+    async loader(getAuth){if ((await getAuth()).key!=='fixture-key') throw Error('missing auth'); return {fetch:async (url,init)=>new Response(JSON.stringify({url,body:JSON.parse(init.body)}),{headers:{'content-type':'application/json'}})};},
+    async usage(){return {plan:'Fixture',windows:[{name:'monthly',amount:2,limit:8}]};},
+    async checkin(){return {outcome:'done'};},
+    methods:[{type:'api',label:'API key'}],
+  },
+  tool:{echo:{description:'Echo',inputSchema:{type:'object',properties:{value:{type:'string'}},additionalProperties:false},execute:args=>args.value}},
+  search:{find:{name:'Find',execute:async ({query})=>[{title:query,url:'https://example.invalid/'}],read:async ()=> 'offline reader'}}
+});
+`);
+  const capabilities=['provider.http@1','provider.fetch@1','auth.checkin@1','auth.interactive@1','tool.list@1','tool.call@1','search.list@1','search.query@1','search.read@1'];
+  const dispatch=await createOpenCodeV1({entry,provider:'demo',credential:'key',capabilities,upstreamOrigins:['https://example.invalid'],loginMethods:{api:0}});
+  await dispatch('plugin.handshake',{api:{major:1,minor:1},offered:capabilities.filter(c=>c!=='search.read@1')});
+  let next=0;
+  const invoke=(method,input={})=>dispatch(method,{call_id:'compat-'+next++,provider_id:'demo',settings:{enabled:true},credentials:{key:'fixture-key'},input});
+  assert.equal((await invoke('provider.list_models')).models[0].context_window,2000);
+  assert.equal((await invoke('provider.fetch_quota')).windows[0].remaining,6);
+  assert.deepEqual(await invoke('auth.checkin'),{outcome:'done',credit:undefined,streak:undefined,until_ms:undefined});
+  assert.equal((await invoke('auth.prompt',{method:'api',purpose:'key'})).prompt.type,'password');
+  const {session}=await invoke('auth.authorize',{method:'api',purpose:'key',attempt_id:'attempt',inputs:{api_key:'new-key'}});
+  const update=await invoke('auth.callback',{session,purpose:'key',attempt_id:'attempt',credential_revision:0});
+  assert.equal(update.credential_update.value,'new-key');
+  assert.equal((await invoke('tool.call',{name:'echo',arguments:{value:'offline'}})).content[0].text,'offline');
+  assert.equal((await invoke('search.query',{id:'find',query:'query',count:1})).results[0].title,'query');
+  await assert.rejects(invoke('search.read',{id:'find',url:'https://example.invalid/'}),{code:'permission_denied'});
+  await assert.rejects(invoke('provider.fetch',{id:'blocked',url:'https://denied.invalid/',body:{}}),{code:'permission_denied'});
+  assert.equal((await invoke('provider.fetch',{id:'local',url:'https://example.invalid/v1/chat/completions',body:{model:'one'}})).status,200);
+  const chunk=await invoke('provider.fetch_read',{id:'local',limit:65536});
+  assert.match(Buffer.from(chunk.chunk,'base64').toString(),/example\.invalid/);
+});
+
+test('OpenCode card actions, conditional questions, metadata and fetch header context keep the native contracts',async t=>{
+  const {writeFileSync}=await import('node:fs');
+  const {createOpenCodeV1}=await import('../sdk/opencode-v1.mjs');
+  const dir=mkdtempSync(join(tmpdir(),'mixin-card-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const entry=join(dir,'index.mjs');
+  writeFileSync(entry,`
+    export default {server: async ({magpie})=>({
+      config(cfg){cfg.provider.demo={models:{one:{limit:{context:2048,input:1600},price_type:'credits',temperature:false,rate:'x0.25',variants:{low:{}},modalities:{input:['text','image']}}}}},
+      auth:{provider:'demo',methods:[{type:'api',ask:answers=>answers.region?null:{key:'region',message:'Region',type:'text'}}],
+        action:async (_get,_info,ctx)=>({message:ctx.id}),
+        usage:async()=>({actions:[{id:'reset',label:'Reset'}],windows:[
+          {name:'Quota',amount:2,limit:9,unit:'credits',resetsAt:1798761600000,credits:true,marker:60,runsOutAt:1798761500000,runsOut:2},
+          {name:'Wallet',balance:4,unit:'credits',free:true}
+        ]}),
+        calls:async(_get,_info,{since})=>({calls:[
+          {rid:'early',t:since-1,model:'one'}, {rid:'own',t:since+1,own:true,model:'one'},
+          {rid:'first',t:since+2,model:'one',in:10,out:7,cache_read:5}, {rid:'next',t:since+4,model:'two'}
+        ]}),
+        loader:async()=>({fetch:async (_,init)=>Response.json({stamp:init.headers.get('x-stamp'),account:magpie.account('demo')})})},
+      'chat.headers':async (ctx,out)=>{out.headers['x-stamp']=ctx.caller.name+'/'+ctx.sessionID}
+    })};
+  `);
+  const caps=['provider.http@1','auth.interactive@1','provider.fetch@1','auth.actions@1','auth.calls@1'];
+  const rpc=await createOpenCodeV1({entry,capabilities:caps,provider:'demo',credential:'session',loginMethods:{key:0},upstreamOrigins:['https://example.invalid']});
+  await rpc('plugin.handshake',{api:{major:1,minor:1},offered:caps,grants:{upstream_origins:['https://example.invalid']}});
+  const invoke=(method,input={})=>rpc(method,{call_id:method,provider_id:'demo',auth_key:'session',account_ref:'opaque',credentials:{session:'{}'},input});
+  const history=await invoke('auth.calls',{since_ms:100,limit:1});
+  assert.deepEqual(history.calls,[{id:'first',at_ms:102,model:'one',input_tokens:10,output_tokens:7,cached_tokens:5}]);
+  const [quota,wallet]=(await invoke('provider.fetch_quota')).windows;
+  assert.equal(quota.remaining,7);
+  assert.equal(quota.reset_at,1798761600);
+  assert.equal(quota.runs_out_at,1798761500000);
+  assert.equal(quota.credits,true);
+  assert.equal(quota.marker,60);
+  assert.equal(wallet.balance,4);
+  assert.equal(wallet.free,true);
+  assert.equal(wallet.kind,'balance');
+  assert.equal(wallet.limit,undefined);
+  assert.deepEqual((await invoke('auth.actions')).actions,[{id:'reset',label:'Reset'}]);
+  assert.equal((await invoke('auth.action',{action_id:'reset'})).ok,true);
+  assert.equal((await invoke('auth.prompt',{purpose:'session',method:'key',inputs:{}})).prompt.key,'region');
+  const model=(await invoke('provider.list_models')).models[0];
+  assert.equal(model.rate,0.25);
+  assert.equal(model.temperature,false);
+  assert.equal(model.supports_image,true);
+  assert.deepEqual(model.variants,['low']);
+  await invoke('provider.fetch',{id:'stream',url:'https://example.invalid/',model_id:'one',context:{caller:'agent',session:'s'},body:{}});
+  const chunk=await invoke('provider.fetch_read',{id:'stream',limit:65536});
+  assert.deepEqual(JSON.parse(Buffer.from(chunk.chunk,'base64').toString()),{stamp:'agent/s',account:'opaque'});
+});
+
+test('optional Pi extension adapter registers models, tools, and bounded lifecycle handlers from a local package', async(t)=>{
+  const {writeFileSync}=await import('node:fs');
+  const {createPiExtension}=await import('../sdk/pi-extension.mjs');
+  const dir=mkdtempSync(join(tmpdir(),'mixin-pi-fixture-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  writeFileSync(join(dir,'package.json'),JSON.stringify({name:'offline-pi-adapter',type:'module',pi:{extensions:['./index.js']}}));
+  const entry=join(dir,'index.js');
+  writeFileSync(entry,`
+export default (pi)=>{
+  pi.registerProvider('pi-demo',{baseUrl:'https://example.invalid/v1',api:'openai-completions',
+    models:[{id:'simple',name:'Pi Simple',input:['text'],contextWindow:8192,maxTokens:1024}]});
+  pi.registerTool({name:'double',description:'Double',parameters:{type:'object',properties:{n:{type:'integer'}}},
+    execute(_id,args,_signal,_progress,ctx){if(ctx.hasUI) throw Error('unexpected UI'); return {content:[{type:'text',text:String(args.n*2)}]};}});
+  pi.on('before_provider_request',(event,ctx)=>{if(event.type!=='before_provider_request'||ctx.hasUI) throw Error('unexpected lifecycle');});
+};
+`);
+  const capabilities=['provider.http@1','tool.list@1','tool.call@1','gateway.on_begin@1'];
+  const dispatch=await createPiExtension({entry,provider:'pi-demo',capabilities,upstreamOrigins:['https://example.invalid']});
+  const reply=await dispatch('plugin.handshake',{api:{major:1,minor:1},offered:capabilities});
+  assert.ok(reply.implemented_methods.includes('gateway.on_begin'));
+  const listed=await dispatch('provider.list_models',{call_id:'models',input:{}});
+  assert.deepEqual(listed.models[0].wire,{protocol:'openai_chat',api_path:'/v1/chat/completions'});
+  assert.equal((await dispatch('tool.call',{call_id:'tool',input:{name:'double',arguments:{n:8}}})).content[0].text,'16');
+  assert.deepEqual(await dispatch('gateway.on_begin',{call_id:'event',input:{}}),{});
+  const invalid=join(dir,'invalid.mjs');
+  writeFileSync(invalid,"export default pi => pi.registerCommand('unavailable', {});");
+  await assert.rejects(createPiExtension({entry:invalid,provider:'pi-demo',capabilities}),/registerCommand/);
+});
+
+test('offline packages exercise both compatibility adapters through the real host CLI',
+  {skip:!process.env.MIXIN_TEST_HOST},async(t)=>{
+    const {writeFileSync,mkdirSync,copyFileSync,realpathSync}=await import('node:fs');
+    const root=realpathSync(mkdtempSync(join(tmpdir(),'mixin-compat-host-')));
+    t.after(()=>rmSync(root,{recursive:true,force:true}));
+    const env={...process.env,HOME:root,CODEX_HOME:join(root,'codex'),CODEX_GATEWAY_CONFIG:join(root,'config.json'),
+      XDG_CONFIG_HOME:root,XDG_DATA_HOME:root,XDG_STATE_HOME:root,CODEX_GATEWAY_SERVICE_ID:'compat-adapters'};
+    const host=(...args)=>JSON.parse(execFileSync(process.env.MIXIN_TEST_HOST,['--no-tui',...args],{env,encoding:'utf8'}));
+    for(const [id,module,runner,source] of [
+      ['oc-demo','opencode-v1','serveOpenCodeV1',`export default ()=>({tool:{double:{description:'Double',inputSchema:{type:'object',additionalProperties:false,properties:{n:{type:'integer'}}},execute:(p)=>String(p.n*2)}}})`],
+      ['pi-demo','pi-extension','servePiExtension',`export default pi=>pi.registerTool({name:'double',description:'Double',parameters:{type:'object',properties:{n:{type:'integer'}}},execute:(_,p)=>String(p.n*2)})`],
+    ]){
+      const directory=join(root,id); mkdirSync(directory);
+      for(const sdk of ['mixin-sdk.mjs','opencode-v1.mjs','pi-extension.mjs']) copyFileSync(join(ROOT,'sdk',sdk),join(directory,sdk));
+      const capabilities=['tool.list@1','tool.call@1'];
+      writeFileSync(join(directory,'mixin-plugin.json'),JSON.stringify({schema_version:2,plugin_api:{major:1,min_minor:1,max_minor:1},id,
+        name:id,description:'Offline compatibility E2E',version:'1.0.0',kinds:['tools'],runtime:{kind:'node_stdio',entry:'host.mjs'},requires:capabilities}));
+      writeFileSync(join(directory,'extension.mjs'),source);
+      writeFileSync(join(directory,'host.mjs'),`import {${runner}} from './${module}.mjs';\nawait ${runner}({entry:new URL('./extension.mjs',import.meta.url),provider:${JSON.stringify(id)},capabilities:${JSON.stringify(capabilities)}});`);
+      host('plugin','install',directory,'--grant','tool.list@1','--grant','tool.call@1','--json');
+    }
+    const result=host('plugin','tools','call','tool_7_oc-demo_double','--arguments-json','{"n":3}');
+    assert.equal(result.content[0].text,'6');
+    const pi=host('plugin','tools','call','tool_7_pi-demo_double','--arguments-json','{"n":5}');
+    assert.equal(pi.content[0].text,'10');
+  });

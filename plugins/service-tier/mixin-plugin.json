@@ -1,0 +1,28 @@
+{
+  "schema_version": 2,
+  "plugin_api": {"major": 1, "min_minor": 1, "max_minor": 1},
+  "id": "service-tier",
+  "name": "Service Tier Policy",
+  "version": "1.0.0",
+  "description": "Pass through, remove, block or set service_tier on Chat and Responses requests. Optional model and provider filters.",
+  "description_zh": "控制 Chat 和 Responses 的服务档位。可透传、移除、拦截或指定 Priority、Flex 等档位，支持按模型和供应商筛选。",
+  "author": "magpie-community contributors / Codex Mixin",
+  "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/service-tier",
+  "kinds": ["middleware"],
+  "runtime": {"kind": "node_stdio", "entry": "index.mjs"},
+  "requires": ["gateway.on_begin@1", "gateway.on_provider@1", "gateway.request_options@1"],
+  "permissions": {"read_body": true, "mutate_body": true, "secrets": "none", "fs_data": false},
+  "settings_schema": [
+    {"key": "policy", "label": "服务档位 / Service tier", "kind": "select", "default": "pass", "description": "强制指定档位可能改变价格，需上游支持。",
+     "options": [
+       {"value":"pass","label":"透传 / Pass through"},
+       {"value":"filter","label":"移除档位 / Remove"},
+       {"value":"block","label":"拒绝加速和 Flex / Block"},
+       {"value":"force_priority","label":"Priority"},
+       {"value":"force_flex","label":"Flex"},
+       {"value":"force_ultrafast","label":"Ultrafast"}
+     ]},
+    {"key": "provider", "label": "供应商 ID / Provider ID", "kind": "text", "default": "", "description": "留空代表所有供应商。"},
+    {"key": "model", "label": "客户端模型名 / Requested model", "kind": "text", "default": "", "description": "使用客户端请求的完整模型名。留空代表全部模型。"}
+  ]
+}

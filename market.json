@@ -1,136 +1,14 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-17T04:17:28Z",
+  "updated_at": "2026-12-21T11:17:58Z",
   "repository": "https://github.com/Edward-lyz/codex-mixin-plugins",
   "plugins": [
-    {
-      "id": "calc",
-      "name": "Calc",
-      "version": "1.0.0",
-      "description": "Exact arithmetic, unit conversion and calendar date math as Mixin actions (ui.action@1). Port of @magpie-community/tools-calc 0.1.0.",
-      "description_zh": "精确算术、单位换算与日历日期计算，作为 Mixin 动作（ui.action@1）提供；移植自 @magpie-community/tools-calc 0.1.0。",
-      "author": "Edward-lyz",
-      "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/calc",
-      "kinds": [
-        "tools"
-      ],
-      "runtime": "node_stdio",
-      "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/calc-1.0.0.tar.gz",
-      "sha256": "6a186794b5edf7d3641cebe1b06b3770ca7702e83cbd5fd92e3ac5468b4e4458",
-      "negotiated": {
-        "version": "2.0.0",
-        "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/calc-2.0.0.tar.gz",
-        "sha256": "02f50c5c0c366566391bc7fee6d9bdcd32bbc7b1171fac45016baf32ebc25333"
-      }
-    },
-    {
-      "id": "model-fingerprint",
-      "name": "Model Fingerprint & Degradation Detector",
-      "version": "1.2.1",
-      "description": "Streaming model probes through the local Mixin gateway with offline Dubias rankings and passive traffic monitoring.",
-      "description_zh": "通过本机 Mixin 网关流式探测模型，使用 Dubias 在本地排名，并保留被动流量基线。",
-      "author": "Edward-lyz",
-      "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/model-fingerprint",
-      "kinds": [
-        "observer",
-        "probe"
-      ],
-      "runtime": "node_stdio",
-      "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/model-fingerprint-1.2.1.tar.gz",
-      "sha256": "e3723eaadb247b35ed380b50d5277181c25ba249ec64b52553892af9709cc544",
-      "negotiated": {
-        "version": "2.0.0",
-        "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/model-fingerprint-2.0.0.tar.gz",
-        "sha256": "940a897466609396abb6819cdfe3ff11a9a892a9589a94382caa59ddf55ca4b0"
-      }
-    },
-    {
-      "id": "model-health-observer",
-      "name": "Model Health & Stream Guard",
-      "version": "1.0.0",
-      "description": "Pure Rust zero-process model telemetry observer (TTFT, TPOT, cache hit, errors) with automatic failover degradation and empty-reply / <think> stream guards.",
-      "description_zh": "纯 Rust 零进程模型状态观测与流式守护：实时聚合 TTFT、吐字速度、缓存命中率与连续报错，自动标记降级渠道触发故障转移，并可选拦截空回复与剥离 <think> 标签。",
-      "author": "Edward-lyz",
-      "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/model-health-observer",
-      "kinds": [
-        "observer",
-        "middleware"
-      ],
-      "runtime": "declarative",
-      "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/model-health-observer-1.0.0.tar.gz",
-      "sha256": "c78278e35a4dee59faa6990f039e88ed1d351610dc86e8ff9adcb2545e778f3b",
-      "negotiated": {
-        "version": "2.0.0",
-        "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/model-health-observer-2.0.0.tar.gz",
-        "sha256": "590e1d9713902acbdd586fef5c84a734abd64e9fe66c18cc7f58eaea320798dc"
-      }
-    },
-    {
-      "id": "model-price",
-      "name": "Model Price Matcher",
-      "version": "1.0.0",
-      "description": "Offline model-name matching and peak/off-peak classification, ported from magpie-models-price 2.1.27 matcher.js: match a model id against a catalog JSON array, resolve its hourly peak rule, and classify Beijing-time peak/off-peak status for DeepSeek-family models at an epoch millisecond. Reads no files and makes no network requests.",
-      "description_zh": "离线模型名匹配与峰谷判定，移植自 magpie-models-price 2.1.27 的 matcher.js：对目录 JSON 数组按归一模型名与厂商线索匹配，解析按小时峰谷规则，并按北京时间判定 DeepSeek 系模型在给定毫秒时间戳下的高峰/闲时。不读文件、不联网。",
-      "author": "Edward-lyz",
-      "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/model-price",
-      "kinds": [
-        "tools"
-      ],
-      "runtime": "node_stdio",
-      "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/model-price-1.0.0.tar.gz",
-      "sha256": "28b2a58835bbd0f958cacd49640a3c03194e8920117f89fa036ed112d92c06e0",
-      "negotiated": {
-        "version": "2.0.0",
-        "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/model-price-2.0.0.tar.gz",
-        "sha256": "c4cb9e34bbfde9a5fd28b957415fbb8d2a6dec2d156d3e5edd287408d6c39c9a"
-      }
-    },
-    {
-      "id": "provider-catalog",
-      "name": "Provider Model Catalogues",
-      "version": "1.0.0",
-      "description": "Offline provider model catalogues ported from magpie-providers-hub 0.13.28: returns each channel's shipped fallbackModels table (id, display name, limits, capabilities) without signing in, fetching, or reading local stores.",
-      "description_zh": "离线供应商模型目录，移植自 magpie-providers-hub 0.13.28：返回各渠道自带的兜底模型表 fallbackModels（模型 id、显示名、上下文与输出上限、能力标记），不登录、不联网、不读取本机凭据或配置文件。",
-      "author": "Edward-lyz",
-      "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/provider-catalog",
-      "kinds": [
-        "tools"
-      ],
-      "runtime": "node_stdio",
-      "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/provider-catalog-1.0.0.tar.gz",
-      "sha256": "82327da0fed54045641cdfd0cc1e7f6ed8828e5677d1e43b02c5fad77b617978",
-      "negotiated": {
-        "version": "2.0.0",
-        "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/provider-catalog-2.0.0.tar.gz",
-        "sha256": "efb011df400836edff059723ca7a23560f0ee3eee3af218cdd48cc56a012b096"
-      }
-    },
-    {
-      "id": "stream-redaction",
-      "name": "Stream Redaction Guard",
-      "version": "1.0.0",
-      "description": "Pure Rust zero-process PII and secret redaction middleware with deterministic session placeholders (prompt-cache safe) and bounded streaming restoration.",
-      "description_zh": "纯 Rust 零进程流式可逆脱敏守护：自动替换 API Key、JWT、内网 IP、手机号、邮箱与自定义正则，同一会话占位符固定不破 Prompt Cache，流式逐块无损还原。",
-      "author": "Edward-lyz",
-      "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/stream-redaction",
-      "kinds": [
-        "middleware"
-      ],
-      "runtime": "declarative",
-      "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/stream-redaction-1.0.0.tar.gz",
-      "sha256": "9e7081ffe94e10b77ffe63357959410a3d927e2a67359c2c1b20673c12d46e09",
-      "negotiated": {
-        "version": "2.0.0",
-        "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/stream-redaction-2.0.0.tar.gz",
-        "sha256": "b5e24823a5278d634348c48a7ce6e560a7ffa73c18de1e406aea47648b3b8a5f"
-      }
-    },
     {
       "id": "workbuddy-proxy",
       "name": "WorkBuddy Proxy",
       "version": "1.2.1",
-      "description": "WorkBuddy China (CodeBuddy) & International reverse-proxy provider with native Rust streaming, model discovery, and quota reporting.",
-      "description_zh": "WorkBuddy 国内版（CodeBuddy 套餐）与国际版反代 Provider：走 Rust 原生流式转发，支持 API Key / OAuth 令牌、动态模型发现与原生额度卡片。",
+      "description": "Connect WorkBuddy China or International and view credits. Version 2.3 supports approved daily check-in while the gateway is running.",
+      "description_zh": "接入 WorkBuddy 国内版或国际版，查看积分。2.3 版可在网关运行时按时签到，需单独授权并开启。",
       "author": "Edward-lyz",
       "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/workbuddy-proxy",
       "kinds": [
@@ -143,7 +21,119 @@
         "version": "2.0.0",
         "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/workbuddy-proxy-2.0.0.tar.gz",
         "sha256": "747670882759b03adfd06fc1c2d38dda5fb7e2c317da11835140f4e1d903dd14"
+      },
+      "capability_upgrade": {
+        "version": "2.3.0",
+        "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/workbuddy-proxy-2.3.0.tar.gz",
+        "sha256": "db88f73b4550f06f429af352a7c3befff51920eb9462c2392fefac513b0078b8",
+        "requires": [
+          "auth.checkin@1",
+          "provider.account_pool@1"
+        ]
       }
+    },
+    {
+      "id": "model-fingerprint",
+      "name": "Model Fingerprint & Degradation Detector",
+      "version": "1.2.1",
+      "description": "Dubias probe rankings and model name history. Version 2.3 can reject, fail over or retry once before delivery.",
+      "description_zh": "查看返回模型名变化和 Dubias 探测结果。2.3 版可按名称规则在交付前重试一次、切换目标或拒绝。",
+      "author": "Edward-lyz",
+      "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/model-fingerprint",
+      "kinds": [
+        "observer",
+        "probe"
+      ],
+      "runtime": "node_stdio",
+      "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/model-fingerprint-1.2.1.tar.gz",
+      "sha256": "e3723eaadb247b35ed380b50d5277181c25ba249ec64b52553892af9709cc544",
+      "negotiated": {
+        "version": "2.3.0",
+        "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/model-fingerprint-2.3.0.tar.gz",
+        "sha256": "8ffc175461509b43478c6dae217fa3fdbd78f6ccb291890d13dca289bb432c7b"
+      }
+    },
+    {
+      "id": "stream-redaction",
+      "name": "Stream Redaction Guard",
+      "version": "1.0.0",
+      "description": "Pure Rust zero-process PII and secret redaction middleware with deterministic session placeholders (prompt-cache safe) and bounded streaming restoration.",
+      "description_zh": "发送前隐藏密钥、JWT、内网 IP 和手机号，在流式回复中还原。同一会话复用占位符，支持自定义正则。",
+      "author": "Edward-lyz",
+      "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/stream-redaction",
+      "kinds": [
+        "middleware"
+      ],
+      "runtime": "declarative",
+      "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/stream-redaction-1.0.0.tar.gz",
+      "sha256": "9e7081ffe94e10b77ffe63357959410a3d927e2a67359c2c1b20673c12d46e09",
+      "negotiated": {
+        "version": "2.1.0",
+        "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/stream-redaction-2.1.0.tar.gz",
+        "sha256": "1484245be4a0ad9494c371a06c6a839c4250d9d5094b8aed2414521ac0793ef7"
+      }
+    }
+  ],
+  "negotiated_plugins": [
+    {
+      "id": "empty-reply",
+      "name": "Empty Reply Guard",
+      "version": "1.0.0",
+      "description": "Catch empty or reasoning-only answers. Keep tool calls, refusals and truncated responses. No automatic replay.",
+      "description_zh": "拦截空回复和只含推理的回复，保留工具调用、拒答与截断结果。插件不会自动重发。",
+      "author": "magpie-community contributors / Codex Mixin",
+      "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/empty-reply",
+      "kinds": [
+        "middleware"
+      ],
+      "runtime": "node_stdio",
+      "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/empty-reply-1.0.0.tar.gz",
+      "sha256": "c9c2d474a620e38c8186134db415e29762ed6a2bafe13c8eb6c97f2e3620aebd"
+    },
+    {
+      "id": "model-map",
+      "name": "Model Map",
+      "version": "1.0.0",
+      "description": "Map a requested model to another enabled model of the same provider by exact name or pattern. Preserve the client alias.",
+      "description_zh": "按名称或正则替换请求模型，限同一供应商的已启用模型。客户端保留原名，默认不改写。",
+      "author": "magpie-community contributors / Codex Mixin",
+      "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/model-map",
+      "kinds": [
+        "middleware"
+      ],
+      "runtime": "node_stdio",
+      "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/model-map-1.0.0.tar.gz",
+      "sha256": "77600a38cbc44ba7e803b4eaf92db7c54ec761bb8a4340f3c91e3a275c491fed"
+    },
+    {
+      "id": "required-array",
+      "name": "Tool Schema Compatibility",
+      "version": "1.0.0",
+      "description": "Fill missing required arrays in object tool schemas for strict relays. Preserve all existing required fields.",
+      "description_zh": "修复中转站因工具参数缺少 required 数组而拒绝请求的问题。只补空数组，保留原有必填项。",
+      "author": "magpie-community contributors / Codex Mixin",
+      "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/required-array",
+      "kinds": [
+        "middleware"
+      ],
+      "runtime": "node_stdio",
+      "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/required-array-1.0.0.tar.gz",
+      "sha256": "91ea4f88d7b5177d4134ba28750ff0f8b952442c42c686b5b625f28dda168995"
+    },
+    {
+      "id": "service-tier",
+      "name": "Service Tier Policy",
+      "version": "1.0.0",
+      "description": "Pass through, remove, block or set service_tier on Chat and Responses requests. Optional model and provider filters.",
+      "description_zh": "控制 Chat 和 Responses 的服务档位。可透传、移除、拦截或指定 Priority、Flex 等档位，支持按模型和供应商筛选。",
+      "author": "magpie-community contributors / Codex Mixin",
+      "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/service-tier",
+      "kinds": [
+        "middleware"
+      ],
+      "runtime": "node_stdio",
+      "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/service-tier-1.0.0.tar.gz",
+      "sha256": "93aa18463e37d7388e62fe71eb79c71b1ffb2e868fdf77772a0c213cd40cf936"
     }
   ]
 }

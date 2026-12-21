@@ -1,29 +1,38 @@
 import { authorizedFetch } from './network.mjs';
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, statSync, unlinkSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { beginBrowserAuth, completeBrowserAuth, refreshBrowserAuth } from './browser-auth.mjs';
 
 const DATA_DIR = process.env.MIXIN_PLUGIN_DATA_DIR || '.';
 const STATE_PATH = join(DATA_DIR, 'workbuddy-state.json');
+// Bound the extra latency of the first inference call. A failed attempt should
+// not cause every subsequent request to poll billing during an outage.
+const PREPARE_CHECKIN_MS = 1500;
+const CHECKIN_BACKOFF_MS = 5 * 60 * 1000;
+// Longer than both billing calls combined, for recovery after a sidecar crash.
+const CHECKIN_LOCK_MS = 30 * 1000;
+const beijingDay = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' });
 
 const DEFAULT_ENDPOINTS = {
   cn: 'https://copilot.tencent.com/v2',
   intl: 'https://www.workbuddy.ai/v2',
 };
 
-function loadState() {
+function loadState(path = STATE_PATH) {
   try {
-    if (existsSync(STATE_PATH)) {
-      return JSON.parse(readFileSync(STATE_PATH, 'utf8'));
+    if (existsSync(path)) {
+      const state = JSON.parse(readFileSync(path, 'utf8'));
+      if (state && typeof state === 'object' && !Array.isArray(state)) return state;
     }
   } catch {}
   return { last_models_count: null, last_checked_at: null };
 }
 
-function saveState(state) {
+function saveState(state, path = STATE_PATH) {
   try {
-    writeFileSync(STATE_PATH, JSON.stringify(state, null, 2), { mode: 0o600 });
+    writeFileSync(path, JSON.stringify(state, null, 2), { mode: 0o600 });
   } catch {}
 }
 
@@ -108,19 +117,23 @@ function resolveCredentials(mixin, { accountOnly = false } = {}) {
   if (stored) {
     const session = JSON.parse(stored);
     if (session.expiresAt > 0 && session.expiresAt <= Date.now()) {
-      throw new Error('The WorkBuddy browser session has expired. Use Browser Sign-in to renew it.');
+      throw Object.assign(new Error('The WorkBuddy browser session has expired. Use Browser Sign-in to renew it.'), { credentialExpired: true });
     }
     return {
       mode: 'browser_oauth', token: session.accessToken, userId: session.userId,
       enterpriseId: session.enterpriseId, domain: session.domain, expiresAt: session.expiresAt,
     };
   }
-  const accessToken = secret('access_token').trim().replace(/^Bearer\s+/i, '');
+  const manual = secret('access_token').trim();
+  // A named OAuth profile can carry its own user ID, while old raw token
+  // settings still use the installation's user_id setting.
+  const account = manual.startsWith('{') ? JSON.parse(manual) : { accessToken: manual };
+  const accessToken = typeof account?.accessToken === 'string' ? account.accessToken.trim().replace(/^Bearer\s+/i, '') : '';
   if (accessToken) {
     return {
       mode: 'oauth',
       token: accessToken,
-      userId: String(mixin.option('user_id') || '').trim() || null,
+      userId: String(account.userId || mixin.option('user_id') || '').trim() || null,
       enterpriseId: String(mixin.option('enterprise_id') || '').trim() || null,
     };
   }
@@ -206,7 +219,7 @@ async function fetchJson(url, headers, timeoutMs = 8000) {
   }
 }
 
-async function handlePrepareRequest({ mixin }) {
+async function handlePrepareRequest({ mixin, input, hostCheckin }) {
   const creds = resolveCredentials(mixin);
   if (creds.mode === 'unconfigured') {
     throw new Error('WorkBuddy is signed out. Use Browser Sign-in, enable local sign-in reuse, or set an API key.');
@@ -214,6 +227,9 @@ async function handlePrepareRequest({ mixin }) {
   const baseUrl = resolveBaseUrl(mixin, creds);
   const url = `${baseUrl}/chat/completions`;
   const headers = buildHeaders(creds, mixin);
+  if (!hostCheckin && mixin.option('auto_checkin') === true && input?.reason === 'request') {
+    await checkIn(mixin, 'auto', PREPARE_CHECKIN_MS);
+  }
   const browserTtl = creds.expiresAt ? Math.max(0, Math.floor((creds.expiresAt - Date.now()) / 1000) - 60) : 120;
   return {
     url,
@@ -225,7 +241,6 @@ async function handlePrepareRequest({ mixin }) {
 }
 
 async function handleListModels({ mixin }) {
-  const state = loadState();
   const creds = resolveCredentials(mixin);
   const baseUrl = resolveBaseUrl(mixin, creds);
   if (creds.mode === 'unconfigured') {
@@ -253,6 +268,7 @@ async function handleListModels({ mixin }) {
     }
     const parsed = parseRemoteModels(res.body);
     if (parsed.length > 0) {
+      const state = loadState();
       state.last_models_count = parsed.length;
       state.last_checked_at = new Date().toISOString();
       saveState(state);
@@ -266,14 +282,14 @@ async function handleListModels({ mixin }) {
   );
 }
 
-async function meter(mixin, creds, path) {
+async function meter(mixin, creds, path, signal) {
   const origin = resolveBaseUrl(mixin, creds).replace(/\/v2$/, '');
   const response = await authorizedFetch("provider", `${origin}${path}`, {
     method: 'POST',
     headers: { ...buildHeaders(creds, mixin), 'Content-Type': 'application/json', Accept: 'application/json' },
     body: '{}',
     redirect: 'error',
-    signal: AbortSignal.timeout(6000),
+    signal: signal ?? AbortSignal.timeout(6000),
   });
   const body = await response.json().catch(() => null);
   const code = Number(body?.code) || 0;
@@ -281,7 +297,10 @@ async function meter(mixin, creds, path) {
     const message = creds.mode === 'browser_oauth' || creds.mode === 'desktop_oauth'
       ? 'WorkBuddy rejected the account session. Use Browser Sign-in to reconnect.'
       : 'WorkBuddy rejected the account sign-in. Check the OAuth token and user ID.';
-    throw Object.assign(new Error(message), { code });
+    // A forbidden campaign may require a user action. Repeated OAuth
+    // rotation will not grant access, so only a 401 triggers renewal.
+    throw Object.assign(new Error(message), { code, credentialExpired: response.status === 401,
+      forbidden: response.status === 403, invalidToken: /\binvalid_token\b/i.test(response.headers.get('www-authenticate') || '') });
   }
   if (!response.ok || code || !body?.data) {
     throw Object.assign(new Error(`WorkBuddy billing request failed (HTTP ${response.status}${code ? `, code ${code}` : ''}).`), { code });
@@ -306,10 +325,11 @@ function creditsWindow(id, label, limit, used, reset) {
   };
 }
 
-async function handleFetchQuota({ mixin }) {
+async function handleFetchQuota({ mixin, checkinHandled = false, hostCheckin }) {
   try {
     const creds = resolveCredentials(mixin, { accountOnly: true });
     if (creds.mode === 'unconfigured') throw new Error('Use Browser Sign-in to view WorkBuddy account credits.');
+    if (!hostCheckin && !checkinHandled && mixin.option('auto_checkin') === true) await checkIn(mixin, 'auto');
     const summary = await meter(mixin, creds, '/billing/meter/get-user-resource-summary');
     const packages = Array.isArray(summary.Packages) ? summary.Packages : [];
     const groups = Array.isArray(summary.CreditGroups) ? summary.CreditGroups.filter((group) =>
@@ -327,12 +347,16 @@ async function handleFetchQuota({ mixin }) {
       bucket.used += used;
     }
     const windows = [];
-    if (plan.limit > 0) windows.push(creditsWindow('workbuddy_credits', 'Plan credits', plan.limit, plan.used, subscription?.CycleEndTime));
+    if (plan.limit > 0) windows.push({
+      ...creditsWindow('workbuddy_credits', 'Plan credits', plan.limit, plan.used, subscription?.CycleEndTime),
+      kind: 'plan', credits: extra.limit > extra.used,
+    });
     if (extra.limit > 0) windows.push(creditsWindow('workbuddy_extra', 'Extra credits', extra.limit, extra.used));
     const prepaid = packages.map((pkg) => creditAmount(pkg?.CycleTotalCapacity) === null ? creditAmount(pkg?.CycleRemainCapacity) : null)
       .filter((value) => value !== null);
     if (prepaid.length) {
-      windows.push({ quota_id: 'workbuddy_prepaid', label: 'Prepaid credits', unit: 'credits', remaining: prepaid.reduce((sum, value) => sum + value, 0) });
+      const balance = prepaid.reduce((sum, value) => sum + value, 0);
+      windows.push({ quota_id: 'workbuddy_prepaid', label: 'Prepaid credits', unit: 'credits', kind: 'balance', balance, remaining: balance });
     }
     if (!windows.length) {
       try {
@@ -351,31 +375,96 @@ async function handleFetchQuota({ mixin }) {
   }
 }
 
-async function checkIn(mixin, claim = false) {
+async function checkIn(mixin, mode = 'status', timeoutMs, cancel) {
+  let lock, path, day, result;
+  let claiming = false;
   try {
     const creds = resolveCredentials(mixin, { accountOnly: true });
-    if (mixin.option('region') === 'intl' || creds.enterpriseId) {
-      return { outcome: 'unsupported', message: 'Daily check-in is available for personal WorkBuddy China accounts.' };
+    const region = mixin.option('region') === 'intl' ? 'intl' : 'cn';
+    if (creds.enterpriseId || resolveBaseUrl(mixin, creds) !== DEFAULT_ENDPOINTS[region]) {
+      return { outcome: 'unsupported', message: 'Daily check-in requires a personal WorkBuddy account on the official endpoint.' };
     }
     if (!ACCOUNT_AUTH.includes(creds.mode)) {
       return { outcome: 'unsupported', message: 'Daily check-in requires a WorkBuddy account sign-in.' };
     }
-    const status = await meter(mixin, creds, '/v2/billing/meter/checkin-activity-status');
-    if (!status.active) return { outcome: 'inactive', message: 'No daily check-in campaign is active.' };
-    if (status.today_checked_in ?? status.todayCheckedIn) {
-      const credit = creditAmount(status.today_credit ?? status.daily_credit);
-      return { outcome: 'done', credit, message: credit ? `Already checked in today (+${credit} credits).` : 'Already checked in today.' };
+    if (mode !== 'status') {
+      day = beijingDay.format(Date.now());
+      // The same person may use either OAuth method or the manual button,
+      // which can have a different host login ref. Serialize those claims
+      // together without storing a user id or token in the file name.
+      const account = createHash('sha256').update(String(creds.userId || creds.token)).digest('hex');
+      path = join(DATA_DIR, `checkin-${region}-${account}.json`);
+      if (mode === 'auto') {
+        const saved = loadState(path);
+        if (saved.day === day && (saved.complete || saved.retryAfter > Date.now())) return { outcome: saved.outcome };
+      }
+      // CLI and gateway may use separate sidecars for the same installation.
+      const candidate = path + '.lock';
+      if (existsSync(candidate)) {
+        const started = Number(readFileSync(candidate, 'utf8')) || statSync(candidate).mtimeMs;
+        if (Date.now() - started > CHECKIN_LOCK_MS) unlinkSync(candidate);
+      }
+      try {
+        writeFileSync(candidate, String(Date.now()), { flag: 'wx', mode: 0o600 });
+      } catch (error) {
+        if (error.code === 'EEXIST') return { outcome: 'busy', message: 'Check-in in progress.' };
+        throw error;
+      }
+      lock = candidate;
+      // A different process may have finished while we acquired the lock.
+      if (mode === 'auto') {
+        const saved = loadState(path);
+        if (saved.day === day && (saved.complete || saved.retryAfter > Date.now())) return { outcome: saved.outcome };
+      }
     }
-    if (!claim) return { outcome: 'ready', message: 'Available today (Beijing time).' };
-    const receipt = await meter(mixin, creds, '/v2/billing/meter/daily-checkin');
-    const credit = creditAmount(receipt.credit);
-    return { outcome: 'claimed', credit, message: credit ? `Checked in (+${credit} credits).` : 'Checked in.' };
+    const signal = timeoutMs ? AbortSignal.timeout(timeoutMs) : cancel;
+    const status = await meter(mixin, creds, '/v2/billing/meter/checkin-activity-status', signal);
+    const checked = status.today_checked_in ?? status.todayCheckedIn ?? false;
+    // A missing activity flag is an unconfirmed response. It must not settle
+    // the entire billing day. Accept either boolean or numeric flags.
+    if (![true,false,0,1].includes(status.active) || ![true,false,0,1].includes(checked)) {
+      result = { outcome: 'failed', message: 'Unrecognized daily check-in status.' };
+    } else if (!status.active) {
+      result = { outcome: 'inactive', message: 'No daily check-in campaign is active.' };
+    } else if (checked) {
+      const credit = creditAmount(status.today_credit ?? status.daily_credit);
+      const streak = creditAmount(status.streak_days ?? status.streakDays);
+      result = { outcome: 'done', credit, streak, message: credit ? `Already checked in today (+${credit} credits).` : 'Already checked in today.' };
+    } else if (mode === 'status') {
+      result = { outcome: 'ready', message: 'Available today (Beijing time).' };
+    } else {
+      claiming = true;
+      const receipt = await meter(mixin, creds, '/v2/billing/meter/daily-checkin', signal);
+      const credit = creditAmount(receipt.credit);
+      const streak = creditAmount(receipt.streak_days ?? receipt.streakDays);
+      result = { outcome: 'claimed', credit, streak, message: credit ? `Checked in (+${credit} credits).` : 'Checked in.' };
+    }
   } catch (error) {
-    if (error.code === 1001) return { outcome: 'done', message: 'Already checked in today.' };
-    if (error.code === 1002) return { outcome: 'unsupported', message: 'WorkBuddy says this account is ineligible for daily check-in.' };
-    if (error.code === 1003 || error.code === 10001) return { outcome: 'inactive', message: 'No daily check-in campaign is active.' };
-    return { outcome: 'failed', message: error.message };
+    // When the status query just accepted this same login, a refusal of
+    // the claim alone is not grounds for rotating an otherwise working token.
+    if (claiming && error.credentialExpired && !error.invalidToken) result = { outcome: 'action_required', message: 'Finish check-in in WorkBuddy.' };
+    else if (error.credentialExpired) result = { outcome: 'credential_expired', message: 'Sign in again to check in.' };
+    else if (error.code === 1001) result = { outcome: 'done', message: 'Already checked in today.' };
+    else if (error.code === 1002) result = { outcome: 'ineligible', message: 'WorkBuddy says this account is ineligible for daily check-in.' };
+    // Only 1003 ends the event. The general billing code 10001 also
+    // describes missing parameters and cannot establish campaign status.
+    else if (error.code === 1003) result = { outcome: 'inactive', message: 'No daily check-in campaign is active.' };
+    else if (error.forbidden) result = { outcome: 'action_required', message: 'WorkBuddy denied access to check-in. Review the account permissions.' };
+    else result = { outcome: 'failed', message: error.message };
+  } finally {
+    if (lock) {
+      if (result) {
+        const { outcome } = result;
+        // Respect a definitive ineligible/inactive answer for this day.
+        // Manual checks can still detect a newly opened campaign.
+        const complete = outcome !== 'failed' && outcome !== 'credential_expired';
+        saveState({ day, outcome, complete, retryAfter: Date.now() + CHECKIN_BACKOFF_MS }, path);
+        saveState({ ...loadState(), last_checkin: { day, outcome, region: mixin.option('region') || 'cn' } });
+      }
+      try { unlinkSync(lock); } catch {}
+    }
   }
+  return result;
 }
 
 function buildUiView(mixin, windows = [], daily) {
@@ -480,14 +569,15 @@ function buildUiView(mixin, windows = [], daily) {
   };
 }
 
-async function handleAction({ mixin, input }) {
+async function handleAction({ mixin, input, hostCheckin }) {
   const actionId = input?.action_id;
   if (actionId === 'browser_login') {
     throw new Error('Browser Sign-in requires an updated version of Codex Mixin.');
   }
   if (actionId === 'daily_checkin' || actionId === 'refresh_quota') {
-    const daily = await checkIn(mixin, actionId === 'daily_checkin');
-    const { windows } = await handleFetchQuota({ mixin });
+    const mode = actionId === 'daily_checkin' ? 'manual' : mixin.option('auto_checkin') === true ? 'auto' : 'status';
+    const daily = hostCheckin && actionId === 'refresh_quota' ? undefined : await checkIn(mixin, mode);
+    const { windows } = await handleFetchQuota({ mixin, checkinHandled: true });
     const error = windows.find((window) => window.error)?.error;
     return {
       plugin_id: 'workbuddy-proxy', action_id: actionId,
@@ -548,6 +638,7 @@ export const handlers = {
   'auth.begin': beginBrowserAuth,
   'auth.complete': completeBrowserAuth,
   'auth.refresh': refreshBrowserAuth,
+  'auth.checkin': ({ mixin, signal }) => checkIn(mixin, 'scheduled', undefined, signal),
   'provider.prepare_request': handlePrepareRequest,
   'provider.list_models': handleListModels,
   'provider.fetch_quota': handleFetchQuota,
