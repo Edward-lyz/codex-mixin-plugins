@@ -64,7 +64,9 @@ export function electronUserAgent(profile, platform = process.platform) {
 export function stainlessHeaders(profile, platform = process.platform, arch = process.arch) {
   return {
     'X-Stainless-Retry-Count': '0',
-    'X-Stainless-Timeout': '1200',
+    // Official buildOpenAIClientOptions adds 5000ms to the default 1200s
+    // first-token timeout before the SDK divides it by 1000.
+    'X-Stainless-Timeout': '1205',
     'X-Stainless-Lang': 'js',
     'X-Stainless-Package-Version': profile.sdkVersion,
     'X-Stainless-OS': SDK_OS[platform] ?? (platform ? `Other:${platform}` : 'Unknown'),
@@ -76,6 +78,44 @@ export function stainlessHeaders(profile, platform = process.platform, arch = pr
 
 export function requestTraceId() {
   return randomBytes(16).toString('hex');
+}
+
+function requestSpanId() {
+  return randomBytes(8).toString('hex');
+}
+
+// Official CLI request IDs are UUIDv7 values encoded as 32 lowercase hex
+// characters (the dashed canonical form without the hyphens).
+export function requestUuidV7() {
+  const bytes = randomBytes(16);
+  const timestamp = BigInt(Date.now()) & 0xffffffffffffn;
+  bytes[0] = Number(timestamp >> 40n) & 0xff;
+  bytes[1] = Number(timestamp >> 32n) & 0xff;
+  bytes[2] = Number(timestamp >> 24n) & 0xff;
+  bytes[3] = Number(timestamp >> 16n) & 0xff;
+  bytes[4] = Number(timestamp >> 8n) & 0xff;
+  bytes[5] = Number(timestamp) & 0xff;
+  bytes[6] = 0x70 | (bytes[6] & 0x0f);
+  bytes[8] = 0x80 | (bytes[8] & 0x3f);
+  return bytes.toString('hex');
+}
+
+// The official CLI injects a model-request OTel span before every model call.
+// Its injectOtelSpanHeaders() writes a correlated W3C traceparent, Zipkin B3
+// (including the parent span), and the X-B3-* / X-Trace-ID mirror headers.
+export function requestTraceHeaders() {
+  const traceId = requestTraceId();
+  const parentSpanId = requestSpanId();
+  const spanId = requestSpanId();
+  return {
+    traceparent: `00-${traceId}-${spanId}-01`,
+    b3: `${traceId}-${spanId}-1-${parentSpanId}`,
+    'X-B3-TraceId': traceId,
+    'X-B3-ParentSpanId': parentSpanId,
+    'X-B3-SpanId': spanId,
+    'X-B3-Sampled': '1',
+    'X-Trace-ID': traceId,
+  };
 }
 
 // A device token is an opaque server-issued credential. Forward it only when

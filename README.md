@@ -8,7 +8,7 @@ Official native plugin repository and marketplace index (`market.json`) for [cod
 
 | 需求 | 插件 | 使用方式 |
 | --- | --- | --- |
-| 接入 WorkBuddy、领取每日积分 | [WorkBuddy Proxy](plugins/workbuddy-proxy/README.md) | 选择 2.4 版，登录个人账户，授予签到及对应凭据权限并打开自动签到。网关运行即可，无需发起对话。 |
+| 接入 WorkBuddy、领取每日积分 | [WorkBuddy Proxy](plugins/workbuddy-proxy/README.md) | 选择 2.5 版，登录个人账户，授予签到及对应凭据权限并打开自动签到。2.5 版新增官方客户端指纹与 Turing 设备风控令牌。网关运行即可，无需发起对话。 |
 | 拦截上游返回的指定模型名 | [Model Fingerprint](plugins/model-fingerprint/README.md) | 2.3 版支持首次交付前重试一次、切换备用目标或拒绝。默认只记录和告警。 |
 | 隐藏发往上游的敏感信息 | [Stream Redaction](plugins/stream-redaction/README.md) | 先核对正文读写权限与替换规则。 |
 | 识别只有推理、没有答案的回复 | [Empty Reply Guard](plugins/empty-reply/README.md) | 将空回复标记为失败，保留工具调用、拒答和截断结果。 |
@@ -33,7 +33,7 @@ codex-mixin plugin install empty-reply --grant gateway.on_event@1
 
 The legacy catalog keeps `workbuddy-proxy`, `model-fingerprint` and `stream-redaction`. The four Magpie ports use `negotiated_plugins` and require API 1.1. Check the CLI **and gateway** with `interface --json`. Review the exact package with `codex-mixin plugin plan <plugin-id> --json`, then approve its digest, capabilities and scopes.
 
-When a newer manifest introduces credential methods that an older schema-2 host cannot parse, keep its working artifact in `negotiated` and provide a `capability_upgrade` with a nonempty list of required host features. The host selects the candidate before approval. This never grants any permission. WorkBuddy keeps 1.2.1 for legacy installs, 2.0.0 for older negotiated hosts, and 2.4.0 for hosts that support both `auth.checkin@1` and `provider.account_pool@1`.
+When a newer manifest introduces credential methods that an older schema-2 host cannot parse, keep its working artifact in `negotiated` and provide a `capability_upgrade` with a nonempty list of required host features. The host selects the candidate before approval. This never grants any permission. WorkBuddy keeps 1.2.1 for legacy installs, 2.0.0 for older negotiated hosts, and 2.5.0 for hosts that support both `auth.checkin@1` and `provider.account_pool@1`.
 
 Unlisted packages are available as [local examples](examples/). Installed copies keep working. The build preserves previously published archive links using [frozen digests](compat/archived-artifacts.json). Delisted IDs no longer resolve through market search or update.
 

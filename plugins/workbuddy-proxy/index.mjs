@@ -6,8 +6,11 @@ import { join } from 'node:path';
 import { beginBrowserAuth, completeBrowserAuth, refreshBrowserAuth } from './browser-auth.mjs';
 import {
   clientProfile, cliUserAgent, authUserAgent, electronUserAgent,
-  stainlessHeaders, requestTraceId, safeDeviceToken,
+  stainlessHeaders, requestUuidV7, requestTraceHeaders,
 } from './client-fingerprint.mjs';
+import {
+  conversationDeviceRiskHeaders, egressDeviceRiskHeaders,
+} from './turing.mjs';
 
 const DATA_DIR = process.env.MIXIN_PLUGIN_DATA_DIR || '.';
 const STATE_PATH = join(DATA_DIR, 'workbuddy-state.json');
@@ -152,14 +155,17 @@ function resolveCredentials(mixin, { accountOnly = false } = {}) {
   return { mode: 'unconfigured' };
 }
 
-function buildHeaders(creds, mixin, { chat = false, model = '' } = {}) {
-  const profile = clientProfile(mixin.option('region'));
-  // Custom models are sent by a different CLI path: no internal intent or
-  // private-data policy header there.
+async function buildHeaders(creds, mixin, { chat = false, model = '' } = {}) {
+  const region = mixin.option('region') === 'intl' ? 'intl' : 'cn';
+  const profile = clientProfile(region);
+  // Custom models use a different CLI path: the official client drops the
+  // SDK markers, private-data policy and agent intent there. Keep the base
+  // CLI identity headers because the plugin still routes these models through
+  // the configured WorkBuddy endpoint.
   const customModel = typeof model === 'string' && /^custom(-local)?:/.test(model);
   const headers = {
     'User-Agent': cliUserAgent(profile),
-    'X-Product': 'SaaS', 'X-Product-Code': 'workbuddy', 'X-IDE-Type': 'WorkBuddy',
+    'X-Product': 'SaaS', 'X-IDE-Type': 'WorkBuddy',
     'X-IDE-Name': 'WorkBuddy', 'X-IDE-Version': profile.appVersion,
     'X-Requested-With': 'XMLHttpRequest', 'X-Agent-Purpose': 'conversation',
     ...(!customModel ? { 'X-Agent-Intent': 'craft' } : {}),
@@ -168,12 +174,12 @@ function buildHeaders(creds, mixin, { chat = false, model = '' } = {}) {
     headers['X-Agent-Type'] = 'main';
     headers['X-Agent-Runtime'] = profile.runtime;
     if (!customModel) headers['X-Private-Data'] = 'true';
-    Object.assign(headers, stainlessHeaders(profile));
-    const messageId = requestTraceId();
+    if (!customModel) Object.assign(headers, stainlessHeaders(profile));
+    const messageId = requestUuidV7();
     headers['X-Conversation-Message-ID'] = messageId;
     headers['X-Request-ID'] = messageId;
-    headers['X-Conversation-Request-ID'] = requestTraceId();
-    headers['X-Trace-ID'] = requestTraceId();
+    headers['X-Conversation-Request-ID'] = requestUuidV7();
+    Object.assign(headers, requestTraceHeaders());
   }
   if (creds.mode === 'api_key') {
     headers['Authorization'] = `Bearer ${creds.apiKey}`;
@@ -188,8 +194,9 @@ function buildHeaders(creds, mixin, { chat = false, model = '' } = {}) {
     headers['X-Enterprise-Id'] = creds.enterpriseId;
     headers['X-Tenant-Id'] = creds.enterpriseId;
   }
-  const deviceToken = safeDeviceToken(creds.deviceToken);
-  if (deviceToken) headers['X-Device-Token'] = deviceToken;
+  Object.assign(headers, chat
+    ? await conversationDeviceRiskHeaders(mixin, region, { existingToken: creds.deviceToken })
+    : await egressDeviceRiskHeaders(mixin, region, '/v3/config', { existingToken: creds.deviceToken }));
   return headers;
 }
 
@@ -250,7 +257,7 @@ async function handlePrepareRequest({ mixin, input, hostCheckin }) {
   }
   const baseUrl = resolveBaseUrl(mixin, creds);
   const url = `${baseUrl}/chat/completions`;
-  const headers = buildHeaders(creds, mixin, { chat: true, model: input?.model_id });
+  const headers = await buildHeaders(creds, mixin, { chat: true, model: input?.model_id });
   if (!hostCheckin && mixin.option('auto_checkin') === true && input?.reason === 'request') {
     await checkIn(mixin, 'auto', PREPARE_CHECKIN_MS);
   }
@@ -270,7 +277,7 @@ async function handleListModels({ mixin }) {
   if (creds.mode === 'unconfigured') {
     throw new Error('WorkBuddy is signed out. Use Browser Sign-in, enable local sign-in reuse, or set an API key.');
   }
-  const headers = buildHeaders(creds, mixin);
+  const headers = await buildHeaders(creds, mixin);
   // A CLI-prefixed key only serves /v3/config; the plain model list needs an
   // OAuth or console key.
   const candidates =
@@ -308,7 +315,8 @@ async function handleListModels({ mixin }) {
 
 async function meter(mixin, creds, path, signal) {
   const origin = resolveBaseUrl(mixin, creds).replace(/\/v2$/, '');
-  const profile = clientProfile(mixin.option('region'));
+  const region = mixin.option('region') === 'intl' ? 'intl' : 'cn';
+  const profile = clientProfile(region);
   const checkin = /\/billing\/meter\/(?:checkin-activity-status|daily-checkin)$/.test(path);
   const resource = /\/billing\/meter\/get-user-resource-(?:summary|paid-packages|free-packages)$/.test(path);
   // Billing uses the Electron shell's browser stack for check-in and the plain
@@ -332,8 +340,9 @@ async function meter(mixin, creds, path, signal) {
     headers['X-Enterprise-Id'] = creds.enterpriseId;
     headers['X-Tenant-Id'] = creds.enterpriseId;
   }
-  const deviceToken = safeDeviceToken(creds.deviceToken);
-  if (deviceToken) headers['X-Device-Token'] = deviceToken;
+  Object.assign(headers, await egressDeviceRiskHeaders(mixin, region, path, {
+    existingToken: creds.deviceToken, signal,
+  }));
   const response = await authorizedFetch("provider", `${origin}${path}`, {
     method: 'POST',
     headers,
@@ -649,7 +658,7 @@ async function handleAction({ mixin, input, hostCheckin }) {
           await meter(mixin, account, '/billing/meter/get-user-resource-summary');
         }
         const baseUrl = resolveBaseUrl(mixin, creds);
-        const response = await fetchJson(`${baseUrl}/models`, buildHeaders(creds, mixin), 6000);
+        const response = await fetchJson(`${baseUrl}/models`, await buildHeaders(creds, mixin), 6000);
         if (!response.ok || !parseRemoteModels(response.body).length) {
           throw new Error(`WorkBuddy did not validate this key through /models (HTTP ${response.status}). Some keys allow inference only.`);
         }

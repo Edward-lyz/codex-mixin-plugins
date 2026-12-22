@@ -2,7 +2,7 @@
   "schema_version": 2,
   "id": "workbuddy-proxy",
   "name": "WorkBuddy Proxy",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "description": "WorkBuddy China and International with browser sign-in, model discovery, credit balances and optional daily check-in for personal accounts.",
   "description_zh": "接入 WorkBuddy 国内版和国际版，支持浏览器登录、模型发现、额度查询和个人账户自动签到。",
   "author": "Edward-lyz",
@@ -33,6 +33,8 @@
   "permissions": {
     "net_hosts": [
       "copilot.tencent.com",
+      "download.codebuddy.ai",
+      "www.turingfraud.net",
       "www.workbuddy.ai",
       "www.workbuddy.cn"
     ],
@@ -117,6 +119,13 @@
       "description": "网关运行时为已授权的个人账户自动领取当日积分。需要浏览器会话或已授权的 OAuth，单独的 API Key 无法签到。",
       "kind": "boolean",
       "default": false
+    },
+    {
+      "key": "turing_device_token",
+      "label": "设备风控令牌 / Turing device token",
+      "description": "使用内置的官方 WorkBuddy Turing 原生绑定（缺失时按需下载）生成随请求发送的 X-Device-Token。仅支持桌面 macOS/Windows；关闭后不加载也不生成设备令牌。",
+      "kind": "boolean",
+      "default": true
     },
     {
       "key": "api_key",

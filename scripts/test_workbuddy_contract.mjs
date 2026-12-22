@@ -1,11 +1,16 @@
 // All responses and credentials are fixtures; fetch never reaches any network.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createDispatch } from '../plugins/workbuddy-proxy/negotiated.mjs';
 import { authorizedFetch } from '../plugins/workbuddy-proxy/network.mjs';
+import {
+  authStateDeviceRiskHeaders, conversationDeviceRiskHeaders,
+  egressDeviceRiskHeaders, egressPolicyForPath,
+} from '../plugins/workbuddy-proxy/turing.mjs';
 const caps=['provider.http@1','provider.selected_credential@1','ui.view@1','auth.browser@1','auth.refresh@1','ui.action@1'];
 const api={major:1,minor:0};
 const grants={upstream_origins:['https://copilot.tencent.com','https://www.workbuddy.ai'],auth_origins:['https://www.workbuddy.cn','https://www.workbuddy.ai']};
@@ -24,6 +29,46 @@ test('real package negotiates and prepares both regions without networking',asyn
     }
     assert.throws(()=>authorizedFetch('provider','https://unapproved.example.invalid',{}),/not granted/);
   }finally{global.fetch=original}
+});
+test('Turing risk headers use official budgets and existing tokens without network', async () => {
+  const original = global.fetch;
+  global.fetch = () => { throw new Error('unexpected network'); };
+  try {
+    const disabled = { option: key => key === 'region' ? 'cn' : undefined };
+    assert.deepEqual(await conversationDeviceRiskHeaders(disabled, 'cn'), {});
+    assert.deepEqual(await egressDeviceRiskHeaders(disabled, 'cn', '/v2/billing/meter/daily-checkin'), {});
+    assert.deepEqual(await authStateDeviceRiskHeaders(disabled, 'cn'), {});
+    assert.deepEqual(egressPolicyForPath('/v2/plugin/auth/token?state=fixture'), {
+      budgetMs: 3000, timeoutPolicy: 'emit-timeout-header',
+    });
+    assert.deepEqual(egressPolicyForPath('/v2/billing/meter/daily-checkin'), {
+      budgetMs: 3000, timeoutPolicy: 'emit-timeout-header',
+    });
+    assert.deepEqual(egressPolicyForPath('/v2/billing/meter/get-user-resource-summary'), {
+      budgetMs: 2000, timeoutPolicy: 'omit',
+    });
+    const enabled = { option: key => key === 'turing_device_token' ? true : undefined };
+    assert.deepEqual(await conversationDeviceRiskHeaders(enabled, 'cn', { existingToken: 'fixture-token' }), {
+      'X-Device-Token': 'fixture-token',
+    });
+    // Malformed session tokens are never forwarded. With the feature disabled
+    // there is no native lookup, so the fixture test stays fully offline.
+    assert.deepEqual(await conversationDeviceRiskHeaders(disabled, 'cn', { existingToken: 'not a token' }), {});
+  } finally {
+    global.fetch = original;
+  }
+});
+test('bundled Turing addons match the pinned official release bytes', () => {
+  const addons = {
+    'darwin-arm64': [1046528, 'ce6cfe4d5593a1b0d83ac764c0b5453bf9b28cf149d99e8cd54d138dc8817b10'],
+    'darwin-x64': [1019488, 'db34ff3ea9a74501874097094eedef2f7e8d1f54ebd7bb27f1662cd3685d2791'],
+    'win32-x64': [140288, '09558dd6107c1e42ae2fa4c10ad77469ba4fc862495dae90be94c9c9e67e9c37'],
+  };
+  for (const [key, [size, sha256]] of Object.entries(addons)) {
+    const bytes = readFileSync(new URL(`../plugins/workbuddy-proxy/vendor/turing/${key}/turing_sdk.node`, import.meta.url));
+    assert.equal(bytes.length, size);
+    assert.equal(createHash('sha256').update(bytes).digest('hex'), sha256);
+  }
 });
 test('client fingerprints follow each region, request type and model family', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'wb-fingerprint-'));
@@ -44,6 +89,7 @@ test('client fingerprints follow each region, request type and model family', as
     else if (pathname.endsWith('/daily-checkin')) data = { credit: 1 };
     else if (pathname.endsWith('/get-user-resource-summary')) data = { CreditGroups: [{ Kind: 'plan_base', CycleTotalCapacity: 10, CycleUsedCapacity: 2 }] };
     else if (pathname.endsWith('/plugin/auth/state')) data = { state: 'fixture-state', authUrl: 'https://www.workbuddy.ai/login?fixture=1' };
+    else if (pathname.endsWith('/plugin/auth/token/refresh')) data = { accessToken: 'fixture-renewed', expiresAt: Date.now() + 300000 };
     else data = {};
     return Response.json({ code: 0, data });
   });
@@ -51,20 +97,21 @@ test('client fingerprints follow each region, request type and model family', as
   const call = createDispatch(handlers);
   await call('plugin.handshake', { api, offered: caps, grants });
   const trace = /^[0-9a-f]{32}$/;
+  const uuidv7 = /^[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$/;
   assert.deepEqual(JSON.parse(readFileSync(new URL('../plugins/workbuddy-proxy/mixin-plugin.json', import.meta.url), 'utf8')).capabilities.provider.request_id_headers, []);
 
   const apiKey = { call_id: 'fixture', settings: { region: 'cn' }, credentials: { api_key: 'ck_fixture-only' } };
   const chat = await call('provider.prepare_request', { ...apiKey, input: { reason: 'request', model_id: 'fixture-chat-model' } });
   assert.equal(chat.headers['User-Agent'], 'WorkBuddy/5.13.2 WorkBuddy/5.13.2 CLI/2.185.0');
   assert.equal(chat.headers['X-IDE-Version'], '5.13.2');
-  assert.equal(chat.headers['X-Product-Code'], 'workbuddy');
+  assert.equal(chat.headers['X-Product-Code'], undefined);
   assert.equal(chat.headers['X-Agent-Intent'], 'craft');
   assert.equal(chat.headers['X-Agent-Purpose'], 'conversation');
   assert.equal(chat.headers['X-Agent-Type'], 'main');
   assert.equal(chat.headers['X-Agent-Runtime'], 'local-agent');
   assert.equal(chat.headers['X-Private-Data'], 'true');
   assert.equal(chat.headers['X-Stainless-Retry-Count'], '0');
-  assert.equal(chat.headers['X-Stainless-Timeout'], '1200');
+  assert.equal(chat.headers['X-Stainless-Timeout'], '1205');
   assert.equal(chat.headers['X-Stainless-Lang'], 'js');
   assert.equal(chat.headers['X-Stainless-Package-Version'], '7.39.0');
   assert.ok(chat.headers['X-Stainless-OS']);
@@ -72,9 +119,16 @@ test('client fingerprints follow each region, request type and model family', as
   assert.equal(chat.headers['X-Stainless-Runtime'], 'node');
   assert.equal(chat.headers['X-Stainless-Runtime-Version'], 'v22.21.1');
   assert.match(chat.headers['X-Trace-ID'], trace);
-  assert.match(chat.headers['X-Conversation-Message-ID'], trace);
-  assert.match(chat.headers['X-Conversation-Request-ID'], trace);
-  assert.match(chat.headers['X-Request-ID'], trace);
+  assert.equal(chat.headers['X-Trace-ID'], chat.headers['X-B3-TraceId']);
+  assert.equal(chat.headers['X-B3-Sampled'], '1');
+  assert.match(chat.headers['X-B3-SpanId'], /^[0-9a-f]{16}$/);
+  assert.match(chat.headers['X-B3-ParentSpanId'], /^[0-9a-f]{16}$/);
+  assert.notEqual(chat.headers['X-B3-SpanId'], chat.headers['X-B3-ParentSpanId']);
+  assert.equal(chat.headers.traceparent, `00-${chat.headers['X-Trace-ID']}-${chat.headers['X-B3-SpanId']}-01`);
+  assert.equal(chat.headers.b3, `${chat.headers['X-Trace-ID']}-${chat.headers['X-B3-SpanId']}-1-${chat.headers['X-B3-ParentSpanId']}`);
+  assert.match(chat.headers['X-Conversation-Message-ID'], uuidv7);
+  assert.match(chat.headers['X-Conversation-Request-ID'], uuidv7);
+  assert.match(chat.headers['X-Request-ID'], uuidv7);
   assert.equal(chat.headers['X-Request-ID'], chat.headers['X-Conversation-Message-ID']);
   assert.notEqual(chat.headers['X-Conversation-Request-ID'], chat.headers['X-Conversation-Message-ID']);
   assert.equal(chat.headers['X-Conversation-ID'], undefined);
@@ -82,12 +136,18 @@ test('client fingerprints follow each region, request type and model family', as
   assert.equal(chat.headers['X-Device-Token'], undefined);
   const retried = await call('provider.prepare_request', { ...apiKey, input: { reason: 'request', model_id: 'fixture-chat-model' } });
   assert.notEqual(retried.headers['X-Trace-ID'], chat.headers['X-Trace-ID']);
+  assert.equal(retried.headers.traceparent, `00-${retried.headers['X-Trace-ID']}-${retried.headers['X-B3-SpanId']}-01`);
+  assert.notEqual(retried.headers['X-Conversation-Request-ID'], chat.headers['X-Conversation-Request-ID']);
 
   const custom = await call('provider.prepare_request', { ...apiKey, input: { reason: 'request', model_id: 'custom:fixture-model' } });
   assert.equal(custom.headers['X-Agent-Type'], 'main');
-  assert.equal(custom.headers['X-Stainless-Package-Version'], '7.39.0');
+  assert.equal(custom.headers['X-Stainless-Package-Version'], undefined);
+  assert.equal(Object.keys(custom.headers).some(name => name.startsWith('X-Stainless-')), false);
   assert.equal(custom.headers['X-Private-Data'], undefined);
   assert.equal(custom.headers['X-Agent-Intent'], undefined);
+  assert.match(custom.headers.traceparent, /^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/);
+  assert.equal(custom.headers['X-Trace-ID'], custom.headers['X-B3-TraceId']);
+  assert.match(custom.headers['X-Conversation-Request-ID'], uuidv7);
 
   const intlSession = JSON.stringify({
     accessToken: 'fixture-browser', userId: 'fixture-user', domain: 'www.workbuddy.ai',
@@ -108,9 +168,13 @@ test('client fingerprints follow each region, request type and model family', as
   assert.equal(config.headers['User-Agent'], 'WorkBuddy/5.13.2 WorkBuddy/5.13.2 CLI/2.185.0');
   assert.equal(config.headers['X-IDE-Version'], '5.13.2');
   assert.equal(config.headers.Accept, 'application/json');
+  assert.equal(config.headers['X-Product-Code'], undefined);
   assert.equal(config.headers['X-Stainless-Package-Version'], undefined);
   assert.equal(config.headers['X-Private-Data'], undefined);
   assert.equal(config.headers['X-Trace-ID'], undefined);
+  assert.equal(config.headers.traceparent, undefined);
+  assert.equal(config.headers.b3, undefined);
+  assert.equal(config.headers['X-B3-TraceId'], undefined);
 
   calls.length = 0;
   await call('provider.fetch_quota', { ...apiKey, credentials: { access_token: 'fixture-token' } });
@@ -123,6 +187,9 @@ test('client fingerprints follow each region, request type and model family', as
   assert.equal(summary.headers['X-Product-Code'], undefined);
   assert.equal(summary.headers['X-Stainless-Package-Version'], undefined);
   assert.equal(summary.headers['X-Trace-ID'], undefined);
+  assert.equal(summary.headers.traceparent, undefined);
+  assert.equal(summary.headers.b3, undefined);
+  assert.equal(summary.headers['X-B3-TraceId'], undefined);
   calls.length = 0;
   await call('provider.fetch_quota', { ...intl });
   const intlSummary = calls.find(entry => entry.pathname === '/billing/meter/get-user-resource-summary');
@@ -152,7 +219,24 @@ test('client fingerprints follow each region, request type and model family', as
   assert.ok(authState);
   assert.equal(authState.headers['User-Agent'], 'WorkBuddy/5.12.5');
   assert.equal(authState.headers['X-No-Authorization'], 'true');
+  assert.equal(authState.headers['X-Custom-Channel-Id'], 'unknown');
+  assert.equal(authState.headers['X-Device-Token'], undefined);
   assert.equal(authState.headers['X-Stainless-Package-Version'], undefined);
+
+  calls.length = 0;
+  const session = JSON.stringify({
+    accessToken: 'fixture-browser', refreshToken: 'fixture-refresh', userId: 'fixture-user',
+    domain: 'www.workbuddy.ai', expiresAt: Date.now() + 300000, deviceToken: 'fixture-device-token',
+  });
+  const refreshed = await call('auth.refresh', {
+    call_id: 'fixture', settings: { region: 'intl' },
+    credentials: { browser_session_intl: session }, input: { purpose: 'browser_session_intl' },
+  });
+  assert.equal(JSON.parse(refreshed.credential_update.value).deviceToken, 'fixture-device-token');
+  const authRefresh = calls.find(entry => entry.pathname === '/v2/plugin/auth/token/refresh');
+  assert.ok(authRefresh);
+  assert.equal(authRefresh.headers['X-Auth-Refresh-Source'], 'plugin');
+  assert.equal(authRefresh.headers['X-Device-Token'], 'fixture-device-token');
 });
 test('opt-in account check-in deduplicates concurrent calls, survives restart and rolls over at Beijing midnight',async t=>{
   const dir=mkdtempSync(join(tmpdir(),'wb-checkin-'));
