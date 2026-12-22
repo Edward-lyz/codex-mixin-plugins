@@ -1,14 +1,14 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-21T11:17:58Z",
+  "updated_at": "2026-12-22T09:46:51Z",
   "repository": "https://github.com/Edward-lyz/codex-mixin-plugins",
   "plugins": [
     {
       "id": "workbuddy-proxy",
       "name": "WorkBuddy Proxy",
       "version": "1.2.1",
-      "description": "Connect WorkBuddy China or International and view credits. Version 2.3 supports approved daily check-in while the gateway is running.",
-      "description_zh": "接入 WorkBuddy 国内版或国际版，查看积分。2.3 版可在网关运行时按时签到，需单独授权并开启。",
+      "description": "Connect WorkBuddy China or International and view credits. Version 2.4 adds WorkBuddy client fingerprints and approved daily check-in while the gateway is running.",
+      "description_zh": "接入 WorkBuddy 国内版或国际版，查看积分。2.4 版模拟 WorkBuddy 客户端指纹，并可在网关运行时按时签到，需单独授权并开启。",
       "author": "Edward-lyz",
       "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/workbuddy-proxy",
       "kinds": [
@@ -23,9 +23,9 @@
         "sha256": "747670882759b03adfd06fc1c2d38dda5fb7e2c317da11835140f4e1d903dd14"
       },
       "capability_upgrade": {
-        "version": "2.3.0",
-        "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/workbuddy-proxy-2.3.0.tar.gz",
-        "sha256": "db88f73b4550f06f429af352a7c3befff51920eb9462c2392fefac513b0078b8",
+        "version": "2.4.0",
+        "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/workbuddy-proxy-2.4.0.tar.gz",
+        "sha256": "df1a1d6004c22e095cefaa5a59028449314c588ad5c035a92022d9c23c152819",
         "requires": [
           "auth.checkin@1",
           "provider.account_pool@1"

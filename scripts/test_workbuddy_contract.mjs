@@ -1,7 +1,7 @@
 // All responses and credentials are fixtures; fetch never reaches any network.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createDispatch } from '../plugins/workbuddy-proxy/negotiated.mjs';
@@ -24,6 +24,135 @@ test('real package negotiates and prepares both regions without networking',asyn
     }
     assert.throws(()=>authorizedFetch('provider','https://unapproved.example.invalid',{}),/not granted/);
   }finally{global.fetch=original}
+});
+test('client fingerprints follow each region, request type and model family', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'wb-fingerprint-'));
+  const previous = process.env.MIXIN_PLUGIN_DATA_DIR;
+  process.env.MIXIN_PLUGIN_DATA_DIR = dir;
+  t.after(() => {
+    if (previous === undefined) delete process.env.MIXIN_PLUGIN_DATA_DIR;
+    else process.env.MIXIN_PLUGIN_DATA_DIR = previous;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const calls = [];
+  t.mock.method(global, 'fetch', async (url, init) => {
+    const { pathname } = new URL(url);
+    calls.push({ pathname, headers: init.headers });
+    let data;
+    if (pathname === '/v3/config') data = { models: [{ id: 'fixture-chat-model', name: 'Fixture Chat' }] };
+    else if (pathname.endsWith('/checkin-activity-status')) data = { active: true, today_checked_in: false };
+    else if (pathname.endsWith('/daily-checkin')) data = { credit: 1 };
+    else if (pathname.endsWith('/get-user-resource-summary')) data = { CreditGroups: [{ Kind: 'plan_base', CycleTotalCapacity: 10, CycleUsedCapacity: 2 }] };
+    else if (pathname.endsWith('/plugin/auth/state')) data = { state: 'fixture-state', authUrl: 'https://www.workbuddy.ai/login?fixture=1' };
+    else data = {};
+    return Response.json({ code: 0, data });
+  });
+  const { handlers } = await import('../plugins/workbuddy-proxy/index.mjs?fingerprint');
+  const call = createDispatch(handlers);
+  await call('plugin.handshake', { api, offered: caps, grants });
+  const trace = /^[0-9a-f]{32}$/;
+  assert.deepEqual(JSON.parse(readFileSync(new URL('../plugins/workbuddy-proxy/mixin-plugin.json', import.meta.url), 'utf8')).capabilities.provider.request_id_headers, []);
+
+  const apiKey = { call_id: 'fixture', settings: { region: 'cn' }, credentials: { api_key: 'ck_fixture-only' } };
+  const chat = await call('provider.prepare_request', { ...apiKey, input: { reason: 'request', model_id: 'fixture-chat-model' } });
+  assert.equal(chat.headers['User-Agent'], 'WorkBuddy/5.13.2 WorkBuddy/5.13.2 CLI/2.185.0');
+  assert.equal(chat.headers['X-IDE-Version'], '5.13.2');
+  assert.equal(chat.headers['X-Product-Code'], 'workbuddy');
+  assert.equal(chat.headers['X-Agent-Intent'], 'craft');
+  assert.equal(chat.headers['X-Agent-Purpose'], 'conversation');
+  assert.equal(chat.headers['X-Agent-Type'], 'main');
+  assert.equal(chat.headers['X-Agent-Runtime'], 'local-agent');
+  assert.equal(chat.headers['X-Private-Data'], 'true');
+  assert.equal(chat.headers['X-Stainless-Retry-Count'], '0');
+  assert.equal(chat.headers['X-Stainless-Timeout'], '1200');
+  assert.equal(chat.headers['X-Stainless-Lang'], 'js');
+  assert.equal(chat.headers['X-Stainless-Package-Version'], '7.39.0');
+  assert.ok(chat.headers['X-Stainless-OS']);
+  assert.ok(chat.headers['X-Stainless-Arch']);
+  assert.equal(chat.headers['X-Stainless-Runtime'], 'node');
+  assert.equal(chat.headers['X-Stainless-Runtime-Version'], 'v22.21.1');
+  assert.match(chat.headers['X-Trace-ID'], trace);
+  assert.match(chat.headers['X-Conversation-Message-ID'], trace);
+  assert.match(chat.headers['X-Conversation-Request-ID'], trace);
+  assert.match(chat.headers['X-Request-ID'], trace);
+  assert.equal(chat.headers['X-Request-ID'], chat.headers['X-Conversation-Message-ID']);
+  assert.notEqual(chat.headers['X-Conversation-Request-ID'], chat.headers['X-Conversation-Message-ID']);
+  assert.equal(chat.headers['X-Conversation-ID'], undefined);
+  assert.equal(chat.headers.Accept, undefined);
+  assert.equal(chat.headers['X-Device-Token'], undefined);
+  const retried = await call('provider.prepare_request', { ...apiKey, input: { reason: 'request', model_id: 'fixture-chat-model' } });
+  assert.notEqual(retried.headers['X-Trace-ID'], chat.headers['X-Trace-ID']);
+
+  const custom = await call('provider.prepare_request', { ...apiKey, input: { reason: 'request', model_id: 'custom:fixture-model' } });
+  assert.equal(custom.headers['X-Agent-Type'], 'main');
+  assert.equal(custom.headers['X-Stainless-Package-Version'], '7.39.0');
+  assert.equal(custom.headers['X-Private-Data'], undefined);
+  assert.equal(custom.headers['X-Agent-Intent'], undefined);
+
+  const intlSession = JSON.stringify({
+    accessToken: 'fixture-browser', userId: 'fixture-user', domain: 'www.workbuddy.ai',
+    expiresAt: Date.now() + 300000, deviceToken: 'fixture-device-token',
+  });
+  const intl = { call_id: 'fixture', settings: { region: 'intl' }, credentials: { browser_session_intl: intlSession } };
+  const intlChat = await call('provider.prepare_request', { ...intl, input: { reason: 'request', model_id: 'fixture-chat-model' } });
+  assert.equal(intlChat.headers['User-Agent'], 'WorkBuddy/5.12.5 workbuddy-ai/5.12.5 CLI/2.181.0');
+  assert.equal(intlChat.headers['X-IDE-Version'], '5.12.5');
+  assert.equal(intlChat.headers['X-Agent-Runtime'], 'local-agent');
+  assert.equal(intlChat.headers['X-Device-Token'], 'fixture-device-token');
+  assert.equal(intlChat.headers.Authorization, 'Bearer fixture-browser');
+
+  calls.length = 0;
+  await call('provider.list_models', { ...apiKey });
+  const config = calls.find(entry => entry.pathname === '/v3/config');
+  assert.ok(config);
+  assert.equal(config.headers['User-Agent'], 'WorkBuddy/5.13.2 WorkBuddy/5.13.2 CLI/2.185.0');
+  assert.equal(config.headers['X-IDE-Version'], '5.13.2');
+  assert.equal(config.headers.Accept, 'application/json');
+  assert.equal(config.headers['X-Stainless-Package-Version'], undefined);
+  assert.equal(config.headers['X-Private-Data'], undefined);
+  assert.equal(config.headers['X-Trace-ID'], undefined);
+
+  calls.length = 0;
+  await call('provider.fetch_quota', { ...apiKey, credentials: { access_token: 'fixture-token' } });
+  const summary = calls.find(entry => entry.pathname === '/billing/meter/get-user-resource-summary');
+  assert.ok(summary);
+  assert.equal(summary.headers['User-Agent'], 'WorkBuddy/5.13.2');
+  assert.equal(summary.headers['Accept-Language'], 'zh');
+  assert.equal(summary.headers['X-Product'], 'SaaS');
+  assert.equal(summary.headers['X-IDE-Type'], 'WorkBuddy');
+  assert.equal(summary.headers['X-Product-Code'], undefined);
+  assert.equal(summary.headers['X-Stainless-Package-Version'], undefined);
+  assert.equal(summary.headers['X-Trace-ID'], undefined);
+  calls.length = 0;
+  await call('provider.fetch_quota', { ...intl });
+  const intlSummary = calls.find(entry => entry.pathname === '/billing/meter/get-user-resource-summary');
+  assert.ok(intlSummary);
+  assert.equal(intlSummary.headers['User-Agent'], 'WorkBuddy/5.12.5');
+  assert.equal(intlSummary.headers['Accept-Language'], 'en');
+  assert.equal(intlSummary.headers['X-Device-Token'], 'fixture-device-token');
+
+  calls.length = 0;
+  const checkin = await call('action.run', { ...apiKey, credentials: { access_token: 'fixture-token' }, settings: { region: 'cn', user_id: 'fixture-user' }, input: { action_id: 'daily_checkin' } });
+  assert.equal(checkin.ok, true);
+  const checkinCalls = calls.filter(entry => entry.pathname.endsWith('/checkin-activity-status') || entry.pathname.endsWith('/daily-checkin'));
+  assert.equal(checkinCalls.length, 2);
+  const electronOs = process.platform === 'darwin' ? 'Macintosh; Intel Mac OS X 10_15_7' : 'Windows NT 10.0; Win64; x64';
+  for (const entry of checkinCalls) {
+    assert.equal(entry.headers['User-Agent'], `Mozilla/5.0 (${electronOs}) AppleWebKit/537.36 (KHTML, like Gecko) WorkBuddy/5.13.2 Chrome/138.0.7204.251 Electron/37.10.3 Safari/537.36`);
+    assert.equal(entry.headers['X-Stainless-Package-Version'], undefined);
+    assert.equal(entry.headers['X-Trace-ID'], undefined);
+    assert.equal(entry.headers['Accept-Language'], undefined);
+  }
+
+  calls.length = 0;
+  const auth = await call('auth.begin', { call_id: 'fixture', settings: { region: 'intl' }, input: { purpose: 'browser_session_intl' } });
+  assert.equal(new URL(auth.authorization_url).searchParams.get('version'), '5.12.5');
+  assert.match(new URL(auth.authorization_url).searchParams.get('loginSessionId'), trace);
+  const authState = calls.find(entry => entry.pathname === '/v2/plugin/auth/state');
+  assert.ok(authState);
+  assert.equal(authState.headers['User-Agent'], 'WorkBuddy/5.12.5');
+  assert.equal(authState.headers['X-No-Authorization'], 'true');
+  assert.equal(authState.headers['X-Stainless-Package-Version'], undefined);
 });
 test('opt-in account check-in deduplicates concurrent calls, survives restart and rolls over at Beijing midnight',async t=>{
   const dir=mkdtempSync(join(tmpdir(),'wb-checkin-'));

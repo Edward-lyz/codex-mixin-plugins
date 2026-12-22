@@ -1,6 +1,6 @@
 # WorkBuddy Proxy
 
-插件包 **2.3.0** 支持后台签到和按请求选择账号。直接按 ID 安装的兼容包 **1.2.1** 仅支持手动签到。旧版协商宿主继续使用 **2.0.0**。新宿主需要同时支持 `auth.checkin@1` 和 `provider.account_pool@1` 才会从市场选到 2.3.0。支持某项能力不会自动授予它。
+插件包 **2.4.0** 支持客户端指纹模拟、后台签到和按请求选择账号。直接按 ID 安装的兼容包 **1.2.1** 仅支持手动签到。旧版协商宿主继续使用 **2.0.0**。新宿主需要同时支持 `auth.checkin@1` 和 `provider.account_pool@1` 才会从市场选到 2.4.0。支持某项能力不会自动授予它。
 
 ## 开启自动签到
 
@@ -56,6 +56,18 @@ codex-mixin plugin install workbuddy-proxy \
 要让路由插件对每个请求选择不同账号，安装时授予 `--grant provider.account_pool@1` 和 `--grant-credential 'provider.account_pool:browser_session_{region}'`，同时批准该槽用于 `provider.prepare_request`。手动 OAuth 也可分别批准 `provider.account_pool:access_token` 与 `provider.prepare_request:access_token`。路由未明确选中席位时继续使用当前激活档案。
 
 普通插件动作另需 `--grant ui.action@1` 与对应作用域，例如只为查询额度批准 `--grant-credential 'action.run/refresh_quota:browser_session_{region}'`。不批准的凭据不会传给该动作。详情页只展示本地摘要，不因查看而发起网络查询。显式网络操作仅限批准来源且不自动跟随重定向。企业自定义端点须先审查精确来源和授权，不接收通配地址。独立 CLI 运行 Node 18+；Desktop 可使用自带 Node。
+
+## 客户端请求头与指纹
+
+插件按地区模拟官方 WorkBuddy / CodeBuddy CLI 的请求头，避免两个部署共用过期的客户端指纹：
+
+- 中国区聊天 UA 为 `WorkBuddy/5.13.2 WorkBuddy/5.13.2 CLI/2.185.0`，`X-IDE-Version: 5.13.2`；国际区为 `WorkBuddy/5.12.5 workbuddy-ai/5.12.5 CLI/2.181.0`，`X-IDE-Version: 5.12.5`。两者都带 `X-Product: SaaS`、`X-Product-Code: workbuddy`、`X-IDE-Type/Name: WorkBuddy`、`X-Requested-With: XMLHttpRequest`、`X-Agent-Intent: craft`、`X-Agent-Purpose: conversation` 及对应凭据头。
+- 模型聊天请求额外使用 OpenAI SDK / Electron 内置 Node 的 `X-Stainless-*` 指纹（SDK `7.39.0`、Node `v22.21.1`，OS/Arch 按当前主机），并携带 `X-Agent-Type: main`、`X-Agent-Runtime: local-agent`、`X-Private-Data: true`。请求级 ID 使用官方形状：`X-Conversation-Message-ID` 与 `X-Request-ID` 共用同一个每次准备随机生成的 32 位十六进制 ID，`X-Conversation-Request-ID` 与 `X-Trace-ID` 各自为独立的 32 位十六进制 ID。`custom:` / `custom-local:` 模型按官方路径去掉 `X-Private-Data` 和 `X-Agent-Intent`。
+- 模型目录等签名接口只使用 CLI 签名头组，不携带 `X-Stainless-*`、`X-Trace-ID` 或 `X-Private-Data`。额度查询使用精简的计费头组并按地区附带 `Accept-Language: zh/en`；签到请求使用 Electron 浏览器 UA。
+- 浏览器登录请求的 UA 和登录 URL 的 `version` 参数按地区使用应用版本。若登录响应 JSON 含 `deviceToken` 或 `device_token`，会随浏览器会话保存并在请求中以 `X-Device-Token` 转发；手动 OAuth/会话 JSON 也可带该字段。设备令牌是服务端签发的账号凭据，插件不会自行编造；缺失时不发送该头。
+- `X-Conversation-ID` 仍由宿主的会话亲和策略生成，并在 `cn/intl` 会话间保持稳定。清单不再把请求级 ID 交给宿主统一覆盖，而是由插件为每次聊天准备独立的官方形状 ID。插件不能读取或修改请求正文，因此 `X-Conversation-Request-ID` 暂不能按“最后一条用户消息 / 同一轮工具调用”派生，跨重试的稳定性仍受宿主 `provider.prepare_request` 契约限制。
+
+客户端版本与请求头常量集中在 `client-fingerprint.mjs`，官方客户端升级后应整体同步更新版本、SDK 与 Electron 指纹。这里模拟的是客户端应用层指纹；TLS/HTTP2 传输指纹由宿主发送栈决定，插件不控制。
 
 ## 更新、回退与兼容性核验
 

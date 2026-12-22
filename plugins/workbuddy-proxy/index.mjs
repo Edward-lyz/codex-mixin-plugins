@@ -4,6 +4,10 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { beginBrowserAuth, completeBrowserAuth, refreshBrowserAuth } from './browser-auth.mjs';
+import {
+  clientProfile, cliUserAgent, authUserAgent, electronUserAgent,
+  stainlessHeaders, requestTraceId, safeDeviceToken,
+} from './client-fingerprint.mjs';
 
 const DATA_DIR = process.env.MIXIN_PLUGIN_DATA_DIR || '.';
 const STATE_PATH = join(DATA_DIR, 'workbuddy-state.json');
@@ -91,6 +95,7 @@ function readDesktopAuth(region) {
     userId: parsed.account?.uid || parsed.uid || parsed.userId || parsed.user_id || null,
     enterpriseId: parsed.account?.enterpriseId || parsed.enterpriseId || parsed.enterprise_id || null,
     domain: parsed.auth?.domain || null,
+    deviceToken: parsed.deviceToken || parsed.device_token || parsed.auth?.deviceToken || parsed.auth?.device_token || null,
   };
 }
 
@@ -122,6 +127,7 @@ function resolveCredentials(mixin, { accountOnly = false } = {}) {
     return {
       mode: 'browser_oauth', token: session.accessToken, userId: session.userId,
       enterpriseId: session.enterpriseId, domain: session.domain, expiresAt: session.expiresAt,
+      deviceToken: session.deviceToken || session.device_token || null,
     };
   }
   const manual = secret('access_token').trim();
@@ -135,6 +141,7 @@ function resolveCredentials(mixin, { accountOnly = false } = {}) {
       token: accessToken,
       userId: String(account.userId || mixin.option('user_id') || '').trim() || null,
       enterpriseId: String(mixin.option('enterprise_id') || '').trim() || null,
+      deviceToken: account.deviceToken || account.device_token || null,
     };
   }
   if (mixin.option('use_desktop_auth')) {
@@ -145,14 +152,29 @@ function resolveCredentials(mixin, { accountOnly = false } = {}) {
   return { mode: 'unconfigured' };
 }
 
-function buildHeaders(creds, mixin) {
+function buildHeaders(creds, mixin, { chat = false, model = '' } = {}) {
+  const profile = clientProfile(mixin.option('region'));
+  // Custom models are sent by a different CLI path: no internal intent or
+  // private-data policy header there.
+  const customModel = typeof model === 'string' && /^custom(-local)?:/.test(model);
   const headers = {
-    'User-Agent': `WorkBuddy/5.9.3 ${mixin.option('region') === 'intl' ? 'workbuddy-ai' : 'WorkBuddy'}/5.9.3 CLI/2.165.0`,
-    'X-Product': 'SaaS', 'X-IDE-Type': 'WorkBuddy', 'X-IDE-Name': 'WorkBuddy',
-    'X-IDE-Version': '5.9.3', 'X-Requested-With': 'XMLHttpRequest',
-    'X-Agent-Intent': 'craft', 'X-Agent-Purpose': 'conversation',
-    'X-Agent-Type': 'main', 'X-Agent-Runtime': 'local-agent',
+    'User-Agent': cliUserAgent(profile),
+    'X-Product': 'SaaS', 'X-Product-Code': 'workbuddy', 'X-IDE-Type': 'WorkBuddy',
+    'X-IDE-Name': 'WorkBuddy', 'X-IDE-Version': profile.appVersion,
+    'X-Requested-With': 'XMLHttpRequest', 'X-Agent-Purpose': 'conversation',
+    ...(!customModel ? { 'X-Agent-Intent': 'craft' } : {}),
   };
+  if (chat) {
+    headers['X-Agent-Type'] = 'main';
+    headers['X-Agent-Runtime'] = profile.runtime;
+    if (!customModel) headers['X-Private-Data'] = 'true';
+    Object.assign(headers, stainlessHeaders(profile));
+    const messageId = requestTraceId();
+    headers['X-Conversation-Message-ID'] = messageId;
+    headers['X-Request-ID'] = messageId;
+    headers['X-Conversation-Request-ID'] = requestTraceId();
+    headers['X-Trace-ID'] = requestTraceId();
+  }
   if (creds.mode === 'api_key') {
     headers['Authorization'] = `Bearer ${creds.apiKey}`;
     headers['X-API-Key'] = creds.apiKey;
@@ -166,6 +188,8 @@ function buildHeaders(creds, mixin) {
     headers['X-Enterprise-Id'] = creds.enterpriseId;
     headers['X-Tenant-Id'] = creds.enterpriseId;
   }
+  const deviceToken = safeDeviceToken(creds.deviceToken);
+  if (deviceToken) headers['X-Device-Token'] = deviceToken;
   return headers;
 }
 
@@ -209,7 +233,7 @@ async function fetchJson(url, headers, timeoutMs = 8000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const resp = await authorizedFetch("provider", url, { headers, signal: controller.signal });
+    const resp = await authorizedFetch("provider", url, { headers: { Accept: 'application/json', ...headers }, signal: controller.signal });
     const text = await resp.text();
     let body = null;
     try { body = JSON.parse(text); } catch {}
@@ -226,7 +250,7 @@ async function handlePrepareRequest({ mixin, input, hostCheckin }) {
   }
   const baseUrl = resolveBaseUrl(mixin, creds);
   const url = `${baseUrl}/chat/completions`;
-  const headers = buildHeaders(creds, mixin);
+  const headers = buildHeaders(creds, mixin, { chat: true, model: input?.model_id });
   if (!hostCheckin && mixin.option('auto_checkin') === true && input?.reason === 'request') {
     await checkIn(mixin, 'auto', PREPARE_CHECKIN_MS);
   }
@@ -284,9 +308,35 @@ async function handleListModels({ mixin }) {
 
 async function meter(mixin, creds, path, signal) {
   const origin = resolveBaseUrl(mixin, creds).replace(/\/v2$/, '');
+  const profile = clientProfile(mixin.option('region'));
+  const checkin = /\/billing\/meter\/(?:checkin-activity-status|daily-checkin)$/.test(path);
+  const resource = /\/billing\/meter\/get-user-resource-(?:summary|paid-packages|free-packages)$/.test(path);
+  // Billing uses the Electron shell's browser stack for check-in and the plain
+  // app user agent elsewhere. It does not carry the CLI's model request headers.
+  const headers = {
+    Accept: 'application/json', 'Content-Type': 'application/json',
+    'User-Agent': checkin ? electronUserAgent(profile) : authUserAgent(profile),
+    'X-Product': 'SaaS', 'X-IDE-Type': 'WorkBuddy',
+    ...(resource ? { 'Accept-Language': profile.billingLanguage } : {}),
+  };
+  if (creds.mode === 'api_key') {
+    headers['Authorization'] = `Bearer ${creds.apiKey}`;
+    headers['X-API-Key'] = creds.apiKey;
+    headers['X-User-Id'] = creds.userId;
+  } else if (ACCOUNT_AUTH.includes(creds.mode)) {
+    headers['Authorization'] = `Bearer ${creds.token}`;
+    headers['X-User-Id'] = creds.userId || '';
+    headers['X-Domain'] = creds.domain || mixin.option('enterprise_host') || new URL(resolveBaseUrl(mixin)).host;
+  }
+  if (creds.enterpriseId) {
+    headers['X-Enterprise-Id'] = creds.enterpriseId;
+    headers['X-Tenant-Id'] = creds.enterpriseId;
+  }
+  const deviceToken = safeDeviceToken(creds.deviceToken);
+  if (deviceToken) headers['X-Device-Token'] = deviceToken;
   const response = await authorizedFetch("provider", `${origin}${path}`, {
     method: 'POST',
-    headers: { ...buildHeaders(creds, mixin), 'Content-Type': 'application/json', Accept: 'application/json' },
+    headers,
     body: '{}',
     redirect: 'error',
     signal: signal ?? AbortSignal.timeout(6000),

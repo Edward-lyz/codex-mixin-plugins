@@ -3,8 +3,8 @@
     "id": "workbuddy-proxy",
     "name": "WorkBuddy Proxy",
     "version": "1.2.1",
-    "description": "Connect WorkBuddy China or International and view credits. Version 2.3 supports approved daily check-in while the gateway is running.",
-    "description_zh": "接入 WorkBuddy 国内版或国际版，查看积分。2.3 版可在网关运行时按时签到，需单独授权并开启。",
+    "description": "Connect WorkBuddy China or International and view credits. Version 2.4 adds WorkBuddy client fingerprints and approved daily check-in while the gateway is running.",
+    "description_zh": "接入 WorkBuddy 国内版或国际版，查看积分。2.4 版模拟 WorkBuddy 客户端指纹，并可在网关运行时按时签到，需单独授权并开启。",
     "author": "Edward-lyz",
     "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/workbuddy-proxy",
     "kinds": [

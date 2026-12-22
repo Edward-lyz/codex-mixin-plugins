@@ -1,10 +1,11 @@
 import { authorizedFetch } from './network.mjs';
 import { randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
+import { clientProfile, authUserAgent } from './client-fingerprint.mjs';
 
 const AUTH_SITES = {
-  cn: { origin: 'https://copilot.tencent.com', platform: 'workbuddy' },
-  intl: { origin: 'https://www.workbuddy.ai', platform: 'workbuddy-ai' },
+  cn: { origin: 'https://copilot.tencent.com', platform: 'workbuddy', profile: clientProfile('cn') },
+  intl: { origin: 'https://www.workbuddy.ai', platform: 'workbuddy-ai', profile: clientProfile('intl') },
 };
 
 function sessionTokens(tokens, previous = {}) {
@@ -16,13 +17,14 @@ function sessionTokens(tokens, previous = {}) {
     ...(typeof tokens.domain === 'string' && tokens.domain ? { domain: tokens.domain } : {}),
     expiresAt: Number(tokens.expiresAt) || (tokens.expiresIn > 0 ? now + tokens.expiresIn * 1000 : 0),
     refreshExpiresAt: Number(tokens.refreshExpiresAt) || (tokens.refreshExpiresIn > 0 ? now + tokens.refreshExpiresIn * 1000 : previous.refreshExpiresAt || 0),
+    ...((tokens.deviceToken || tokens.device_token) ? { deviceToken: tokens.deviceToken || tokens.device_token } : {}),
   };
 }
 
 async function authRequest(site, path, { post = false, headers = {}, waiting, timeout = 8000 } = {}) {
   const res = await authorizedFetch("provider", `${site.origin}/v2/plugin/${path}`, {
     method: post ? 'POST' : 'GET',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': 'WorkBuddy/5.9.3', ...headers },
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': authUserAgent(site.profile), ...headers },
     body: post ? '{}' : undefined,
     signal: AbortSignal.timeout(timeout),
     redirect: 'error',
@@ -54,7 +56,7 @@ export async function beginBrowserAuth({ mixin }) {
   } catch {
     throw new Error('WorkBuddy returned an invalid browser sign-in URL.');
   }
-  url.searchParams.set('version', '2.0.0');
+  url.searchParams.set('version', site.profile.appVersion);
   url.searchParams.set('loginSessionId', randomBytes(16).toString('hex'));
   return { url: url.toString(), state: response.state };
 }

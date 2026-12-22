@@ -2,7 +2,7 @@
   "schema_version": 2,
   "id": "workbuddy-proxy",
   "name": "WorkBuddy Proxy",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "WorkBuddy China and International with browser sign-in, model discovery, credit balances and optional daily check-in for personal accounts.",
   "description_zh": "接入 WorkBuddy 国内版和国际版，支持浏览器登录、模型发现、额度查询和个人账户自动签到。",
   "author": "Edward-lyz",
@@ -26,11 +26,7 @@
       "supports_auth_login": true,
       "website_url": "https://www.workbuddy.cn/profile/keys",
       "session_affinity_header": "X-Conversation-ID",
-      "request_id_headers": [
-        "X-Conversation-Request-ID",
-        "X-Conversation-Message-ID",
-        "X-Request-ID"
-      ],
+      "request_id_headers": [],
       "credential_purpose": "browser_session_{region}"
     }
   },
