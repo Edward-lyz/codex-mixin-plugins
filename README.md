@@ -34,7 +34,7 @@ codex-mixin plugin install empty-reply --grant gateway.on_event@1
 
 The legacy catalog keeps `workbuddy-proxy`, `model-fingerprint` and `stream-redaction`. The four Magpie ports use `negotiated_plugins` and require API 1.1. Check the CLI **and gateway** with `interface --json`. Review the exact package with `codex-mixin plugin plan <plugin-id> --json`, then approve its digest, capabilities and scopes.
 
-When a newer manifest introduces credential methods that an older schema-2 host cannot parse, keep its working artifact in `negotiated` and provide a `capability_upgrade` with a nonempty list of required host features. The host selects the candidate before approval. This never grants any permission. WorkBuddy keeps 1.2.1 for legacy installs, 2.0.0 for older negotiated hosts, and 2.5.0 for hosts that support both `auth.checkin@1` and `provider.account_pool@1`.
+When a newer manifest introduces credential methods that an older schema-2 host cannot parse, keep its working artifact in `negotiated` and provide a `capability_upgrade` with a nonempty list of required host features. The host selects the candidate before approval. This never grants any permission. WorkBuddy keeps 1.2.1 for legacy installs, 2.0.0 for older negotiated hosts, and 2.5.1 for hosts that support both `auth.checkin@1` and `provider.account_pool@1`.
 
 Unlisted packages are available as [local examples](examples/). Installed copies keep working. The build preserves previously published archive links using [frozen digests](compat/archived-artifacts.json). Delisted IDs no longer resolve through market search or update.
 

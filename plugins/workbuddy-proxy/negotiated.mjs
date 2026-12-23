@@ -65,7 +65,7 @@ function withoutDesktopAuth(mixin) {
   });
 }
 
-function createSdkHandlers(methods, usesHostCheckin) {
+function createSdkHandlers(methods, usesHostCheckin, checkinStatusLabel = (host) => (host.option('auto_checkin') === true ? '已开启' : '已关闭')) {
   const wrap = (handler) => ({ mixin, input, signal }) => handler({
     mixin: withoutDesktopAuth(mixin), input, signal, hostCheckin: usesHostCheckin(),
   });
@@ -145,7 +145,7 @@ function createSdkHandlers(methods, usesHostCheckin) {
           items: [
             { key: 'Region', value: regionOf(mixin) },
             { key: 'Last model sync', value: String(state.last_models_count ?? 'Not synced') },
-            { key: '自动签到', value: mixin.option('auto_checkin') === true ? '已开启' : '已关闭' },
+            { key: '自动签到', value: checkinStatusLabel(mixin) },
             { key: '最近签到记录（本安装）', value: state.last_checkin && Object.hasOwn(outcomes, state.last_checkin.outcome)
               ? `${state.last_checkin.day} · ${state.last_checkin.region} · ${outcomes[state.last_checkin.outcome]}` : '暂无记录' },
           ],
@@ -175,8 +175,14 @@ function createSdkHandlers(methods, usesHostCheckin) {
 
 function createOptions(methods) {
   let hostCheckin = false;
+  let hostCheckinGranted = true;
+  const checkinStatusLabel = (host) => {
+    if (host.option('auto_checkin') !== true) return '已关闭';
+    if (hostCheckin && !hostCheckinGranted) return '已开启（未授予签到权限或凭据，请在插件权限中批准）';
+    return '已开启';
+  };
   return {
-    handlers: createSdkHandlers(methods, () => hostCheckin),
+    handlers: createSdkHandlers(methods, () => hostCheckin, checkinStatusLabel),
     capabilities: [...support],
     required: ['provider.http@1', 'provider.selected_credential@1'],
     actions: rpcActions,
@@ -187,6 +193,11 @@ function createOptions(methods) {
       // 1.1 requires an independent check-in grant. Keep the old implicit
       // trigger only for the 1.0 host, which cannot negotiate that permission.
       hostCheckin = params.api?.minor >= 1;
+      const offered = Array.isArray(params?.offered) ? params.offered : [];
+      const creds = params?.grants?.credentials;
+      const hasCheckinCreds = creds === undefined
+        || (Array.isArray(creds['auth.checkin']) && creds['auth.checkin'].length > 0);
+      hostCheckinGranted = !hostCheckin || (offered.includes('auth.checkin@1') && hasCheckinCreds);
     },
   };
 }

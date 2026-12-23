@@ -2,7 +2,7 @@
   "schema_version": 2,
   "id": "workbuddy-proxy",
   "name": "WorkBuddy Proxy",
-  "version": "2.5.0",
+  "version": "2.5.1",
   "description": "WorkBuddy China and International with browser sign-in, model discovery, credit balances and optional daily check-in for personal accounts.",
   "description_zh": "接入 WorkBuddy 国内版和国际版，支持浏览器登录、模型发现、额度查询和个人账户自动签到。",
   "author": "Edward-lyz",
@@ -118,7 +118,7 @@
       "label": "自动签到 / Automatic daily check-in",
       "description": "网关运行时为已授权的个人账户自动领取当日积分。需要浏览器会话或已授权的 OAuth，单独的 API Key 无法签到。",
       "kind": "boolean",
-      "default": false
+      "default": true
     },
     {
       "key": "turing_device_token",

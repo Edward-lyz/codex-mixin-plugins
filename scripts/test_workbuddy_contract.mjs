@@ -99,6 +99,9 @@ test('client fingerprints follow each region, request type and model family', as
   const trace = /^[0-9a-f]{32}$/;
   const uuidv7 = /^[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$/;
   assert.deepEqual(JSON.parse(readFileSync(new URL('../plugins/workbuddy-proxy/mixin-plugin.json', import.meta.url), 'utf8')).capabilities.provider.request_id_headers, []);
+  const manifest = JSON.parse(readFileSync(new URL('../plugins/' + readdirSync(new URL('../plugins', import.meta.url)).find(d => d.endsWith('-proxy')) + '/' + readdirSync(new URL('../plugins/' + readdirSync(new URL('../plugins', import.meta.url)).find(d => d.endsWith('-proxy')), import.meta.url)).find(f => f.endsWith('-plugin.json')), import.meta.url), 'utf8'));
+  assert.equal(manifest.requires.includes('auth.checkin@1'), false);
+  assert.equal(manifest.settings_schema.find(s => s.key === 'auto_checkin').default, true);
 
   const apiKey = { call_id: 'fixture', settings: { region: 'cn' }, credentials: { api_key: 'ck_fixture-only' } };
   const chat = await call('provider.prepare_request', { ...apiKey, input: { reason: 'request', model_id: 'fixture-chat-model' } });
@@ -383,7 +386,24 @@ test('API 1.1 scheduling moves check-in off request and quota paths', async t =>
   await ungranted('provider.fetch_quota', manual);
   await ungranted('action.run', { ...manual, input: { action_id: 'refresh_quota' } });
   assert.deepEqual(calls.map(call => call.path), ['get-user-resource-summary', 'get-user-resource-summary']);
+  const ungrantedView = await ungranted('ui.render', { ...manual, input: { slot: 'plugin_detail' } });
+  assert.match(ungrantedView.blocks[0].items.find(i => i.key === '自动签到').value, /未授予签到权限/);
   await assert.rejects(() => ungranted(checkin, { ...manual, input: { purpose: 'access_token' } }), /permission_denied/);
+  calls.length = 0;
+  const grantedWithCreds = createDispatch(handlers);
+  await grantedWithCreds('plugin.handshake', {
+    api: {major: 1, minor: 1},
+    offered: [...caps, checkin + '@1'],
+    grants: { ...grants, credentials: { [checkin]: ['access_token'] } },
+    host_methods: [],
+  });
+  await grantedWithCreds('provider.prepare_request', manual);
+  assert.deepEqual(calls, []);
+  const grantedView = await grantedWithCreds('ui.render', { ...manual, input: { slot: 'plugin_detail' } });
+  assert.equal(grantedView.blocks[0].items.find(i => i.key === '自动签到').value, '已开启');
+  assert.deepEqual(await grantedWithCreds(checkin, { ...manual, input: { purpose: 'access_token', account_ref: manual.account_ref } }), {
+    outcome: 'claimed', credit: 5,
+  });
   calls.length = 0;
   const scheduled = {...manual,input:{purpose:'access_token',account_ref:manual.account_ref}};
   await assert.rejects(dispatch(checkin,{...scheduled,account_ref:'acct_'+'b'.repeat(32)}),/invalid_input/);

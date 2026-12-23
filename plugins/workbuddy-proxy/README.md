@@ -1,11 +1,11 @@
 # WorkBuddy Proxy
 
-插件包 **2.5.0** 支持官方客户端指纹与 Turing 设备风控令牌模拟、后台签到和按请求选择账号。直接按 ID 安装的兼容包 **1.2.1** 仅支持手动签到。旧版协商宿主继续使用 **2.0.0**。新宿主需要同时支持 `auth.checkin@1` 和 `provider.account_pool@1` 才会从市场选到 2.5.0。支持某项能力不会自动授予它。
+插件包 **2.5.1** 支持官方客户端指纹与 Turing 设备风控令牌模拟、后台签到和按请求选择账号。直接按 ID 安装的兼容包 **1.2.1** 仅支持手动签到。旧版协商宿主继续使用 **2.0.0**。新宿主需要同时支持 `auth.checkin@1` 和 `provider.account_pool@1` 才会从市场选到 2.5.1。支持某项能力不会自动授予它。
 
 ## 开启自动签到
 
 1. 在插件设置中选好地区并保存，使用 **Browser Sign-in** 登录个人账户。手动 OAuth 需填写用户 ID。仅有 API Key 时只能推理。
-2. 安装时批准 `auth.checkin@1` 并授权该操作使用浏览器会话 `auth.checkin:browser_session_{region}` 或手动 OAuth `auth.checkin:access_token`。打开 **自动签到** 并保存。默认关闭，已有授权的用户也可以运行以下命令。
+2. 安装时批准 `auth.checkin@1` 并授权该操作使用浏览器会话 `auth.checkin:browser_session_{region}` 或手动 OAuth `auth.checkin:access_token`。插件默认开启 **自动签到**；如需关闭或重新开启，可在设置中调整或运行以下命令。
 
    ```sh
    codex-mixin plugin config set --id workbuddy-proxy --values-json '{"auto_checkin":true}'
@@ -15,7 +15,7 @@
 
 后台签到只使用 `auth.checkin` 获准读取的一个个人账户凭据。浏览器会话优先，手动 OAuth 可独立授权。请求准备、额度查询、刷新按钮和手动签到各自使用原有操作授权。推理可以继续使用 API Key。
 
-签到失败后 5 分钟可再试。上游明确返回无活动或无资格后，自动签到将在北京时间次日继续。手动按钮可提前重试。API 1.1 上撤销签到授权后，普通推理、额度刷新不会自动领取。仅 API 1.0 的兼容调用保留旧触发路径。
+签到失败后 5 分钟可再试。上游明确返回无活动或无资格后，自动签到将在北京时间次日继续。手动按钮可提前重试。API 1.1 上未授予 `auth.checkin@1` 或签到凭据时，普通推理、额度刷新不会自动领取，详情页会提示缺少权限。仅 API 1.0 的兼容调用保留旧触发路径。
 
 ## 最小安装（中国区，手动 API Key）
 

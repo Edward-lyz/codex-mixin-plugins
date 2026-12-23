@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-23T08:56:08Z",
+  "updated_at": "2026-12-23T10:57:04Z",
   "repository": "https://github.com/Edward-lyz/codex-mixin-plugins",
   "plugins": [
     {
@@ -23,9 +23,9 @@
         "sha256": "747670882759b03adfd06fc1c2d38dda5fb7e2c317da11835140f4e1d903dd14"
       },
       "capability_upgrade": {
-        "version": "2.5.0",
-        "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/workbuddy-proxy-2.5.0.tar.gz",
-        "sha256": "82e68a14f010fba153907b561774dc71027e16fc2bd75d07ba0f97e3a020f563",
+        "version": "2.5.1",
+        "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/workbuddy-proxy-2.5.1.tar.gz",
+        "sha256": "34d36ed55f4dabd83dc4d429eb6396254fa00f260a7b5376425436620569943b",
         "requires": [
           "auth.checkin@1",
           "provider.account_pool@1"
