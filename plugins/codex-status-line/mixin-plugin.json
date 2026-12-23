@@ -1,0 +1,95 @@
+{
+  "schema_version": 2,
+  "plugin_api": { "major": 1, "min_minor": 0, "max_minor": 1 },
+  "id": "codex-status-line",
+  "name": "Codex Status Line",
+  "version": "1.0.0",
+  "description": "Injects a live status line (tok/s, total tokens, cache hit rate, estimated cost) below the Codex desktop composer via CDP.",
+  "description_zh": "通过 CDP 在 Codex 桌面端输入框底部实时显示 tok/s、总 token、缓存命中率与预估花费。",
+  "author": "Edward-lyz",
+  "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/codex-status-line",
+  "kinds": ["observer"],
+  "runtime": {
+    "kind": "node_stdio",
+    "entry": "index.mjs"
+  },
+  "permissions": {
+    "net_hosts": ["127.0.0.1"],
+    "secrets": "none",
+    "read_body": false,
+    "mutate_body": false,
+    "fs_data": true
+  },
+  "requires": [
+    "extensions.plan@1",
+    "observe.attempt@1",
+    "ui.view@1",
+    "ui.action@1"
+  ],
+  "optional": [
+    "host.log@1"
+  ],
+  "extensions": [
+    {
+      "id": "status-line-attempt",
+      "type": "subscription@1",
+      "event": "attempt.finished",
+      "fields": [
+        "usage.input_tokens",
+        "usage.cached_tokens",
+        "usage.output_tokens",
+        "timings.ttft_ms",
+        "timings.total_ms"
+      ],
+      "handler": true
+    }
+  ],
+  "settings_schema": [
+    {
+      "key": "cdp_port",
+      "label": "CDP Debug Port",
+      "description": "Localhost Chrome DevTools Protocol port used by the Codex desktop app (--remote-debugging-port).",
+      "kind": "number",
+      "default": 9222
+    },
+    {
+      "key": "scope",
+      "label": "Aggregation Scope",
+      "description": "Whether to display totals for the current active session ('session') or today ('today').",
+      "kind": "text",
+      "default": "session"
+    },
+    {
+      "key": "enabled_injection",
+      "label": "Auto-inject on Turn Finish",
+      "description": "Automatically connect to CDP and update the composer status line after each turn.",
+      "kind": "boolean",
+      "default": true
+    }
+  ],
+  "ui": {
+    "slots": ["dashboard_card", "plugin_detail"],
+    "actions": [
+      {
+        "id": "inject_now",
+        "label": "立即注入 / 刷新状态栏",
+        "primary": true
+      },
+      {
+        "id": "launch_with_cdp",
+        "label": "带 CDP 端口启动 App",
+        "primary": false
+      },
+      {
+        "id": "remove_status_line",
+        "label": "移除状态栏",
+        "primary": false
+      },
+      {
+        "id": "reset_stats",
+        "label": "重置本地缓存统计",
+        "dangerous": true
+      }
+    ]
+  }
+}

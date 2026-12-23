@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-22T11:27:10Z",
+  "updated_at": "2026-12-23T08:41:02Z",
   "repository": "https://github.com/Edward-lyz/codex-mixin-plugins",
   "plugins": [
     {
@@ -75,6 +75,21 @@
     }
   ],
   "negotiated_plugins": [
+    {
+      "id": "codex-status-line",
+      "name": "Codex Status Line",
+      "version": "1.0.0",
+      "description": "Injects a live status line (tok/s, total tokens, cache hit rate, estimated cost) below the Codex desktop composer via CDP.",
+      "description_zh": "通过 CDP 在 Codex 桌面端输入框底部实时显示 tok/s、总 token、缓存命中率与预估花费。",
+      "author": "Edward-lyz",
+      "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/codex-status-line",
+      "kinds": [
+        "observer"
+      ],
+      "runtime": "node_stdio",
+      "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/codex-status-line-1.0.0.tar.gz",
+      "sha256": "e3f1b50614699359cea68d769aa67f3e04ff5b17d5397253d8c0772be3ed55c2"
+    },
     {
       "id": "empty-reply",
       "name": "Empty Reply Guard",

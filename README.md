@@ -15,6 +15,7 @@ Official native plugin repository and marketplace index (`market.json`) for [cod
 | 客户端保留原名，实际切换模型 | [Model Map](plugins/model-map/README.md) | 按名称或正则映射至同供应商已启用模型。默认不改写。 |
 | 中转站拒绝没有 `required` 的工具 | [Tool Schema Compatibility](plugins/required-array/README.md) | 给对象参数补缺失的空数组，保留已有必填约束。 |
 | 按供应商或模型管理加速档位 | [Service Tier Policy](plugins/service-tier/README.md) | 透传、移除、拦截或指定服务档位。默认透传。 |
+| 在 Codex 桌面端输入框底部看实时速度、Token、缓存命中率与花费 | [Codex Status Line](plugins/codex-status-line/README.md) | 带 `--remote-debugging-port=9222` 启动 Codex 桌面端，安装后自动通过 CDP 注入状态栏。 |
 
 **安装前先看版本。** 双版本插件直接按 ID 安装会选择兼容包。使用新版时，在桌面端预览权限并确认，或按各插件说明使用 CLI。已有安装可运行 `codex-mixin plugin plan --update <plugin-id> --json` 核对来源、版本和授权。仅提供新版的插件需要支持 `negotiated_plugins` 的宿主。
 
