@@ -32,7 +32,15 @@ const MACOS_LOOKUP_TIMEOUT_MS = 1500;
 const LAUNCH_POLL_TIMEOUT_MS = 3000;
 const LAUNCH_POLL_INTERVAL_MS = 250;
 // Bump when DOM/observer structure changes to replace stale MutationObservers on live pages.
-const INJECTOR_VERSION = 2;
+const INJECTOR_VERSION = 4;
+// Maximum number of recent sessions cached in the page for instant per-conversation switching (older sessions beyond this window display empty/0 until active again).
+const MAX_CACHED_SESSIONS = 120;
+// Bound on recent completed rows scanned via token_usage_turns_at index to discover recent sessions without a full-table scan.
+const RECENT_TURNS_SCAN_LIMIT = 20000;
+// Bounds for walking React fiber ancestors and validating conversationId strings in the renderer.
+const MAX_FIBER_DEPTH = 32;
+const MIN_CONVERSATION_ID_LEN = 8;
+const MAX_CONVERSATION_ID_LEN = 128;
 // Maximum ancestor levels to walk from DATA_DIR when locating gateway's state home (e.g. <home>/native-plugins/data/<id>).
 const DATA_DIR_ANCESTOR_DEPTH = 4;
 // macOS bundle identifier for resolving the installed Codex app path.
@@ -158,15 +166,14 @@ function resolveUsageDbPath() {
   return candidates.find((p) => existsSync(p)) || null;
 }
 
-async function queryUsageSqliteOnce(dbPath, sql, budgetMs) {
+async function queryUsageSqliteAllOnce(dbPath, sql, budgetMs) {
   const busyMs = Math.max(50, Math.min(SQLITE_BUSY_TIMEOUT_MS, Math.floor(budgetMs / 2)));
   const mod = await loadNodeSqlite();
   if (mod?.DatabaseSync) {
     const db = new mod.DatabaseSync(dbPath, { readOnly: true });
     try {
       db.exec(`PRAGMA busy_timeout = ${busyMs};`);
-      const row = db.prepare(sql).get();
-      return row || null;
+      return db.prepare(sql).all() || [];
     } finally {
       db.close();
     }
@@ -182,29 +189,38 @@ async function queryUsageSqliteOnce(dbPath, sql, budgetMs) {
       timeout: cliTimeout,
     }
   ).trim();
-  if (!raw) return null;
+  if (!raw) return [];
   const rows = JSON.parse(raw);
-  return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
+  return Array.isArray(rows) ? rows : [];
 }
 
 async function queryUsageSqlite(dbPath, scope, deadlineMs) {
   const normalizedScope = scope === 'today' ? 'today' : 'session';
   const startOfTodayMs = new Date().setHours(0, 0, 0, 0);
-  const sqlSession = `
-    WITH latest AS (
+  const sqlSessions = `
+    WITH recent_sessions AS (
       SELECT session
-      FROM token_usage_turns
-      WHERE status = 'completed'
-      ORDER BY id DESC
-      LIMIT 1
+      FROM (
+        SELECT session, at_ms
+        FROM token_usage_turns
+        WHERE status = 'completed'
+        ORDER BY at_ms DESC
+        LIMIT ${RECENT_TURNS_SCAN_LIMIT}
+      )
+      GROUP BY session
+      ORDER BY MAX(at_ms) DESC
+      LIMIT ${MAX_CACHED_SESSIONS}
     )
     SELECT
-      latest.session AS session_id,
+      rs.session AS session_id,
       (
-        SELECT output_tps
-        FROM token_usage_turns
-        WHERE status = 'completed' AND session = latest.session AND output_tps IS NOT NULL AND output_tps > 0
-        ORDER BY id DESC
+        SELECT t2.output_tps
+        FROM token_usage_turns t2
+        WHERE t2.session = rs.session
+          AND t2.status = 'completed'
+          AND t2.output_tps IS NOT NULL
+          AND t2.output_tps > 0
+        ORDER BY t2.at_ms DESC
         LIMIT 1
       ) AS latest_tps,
       COALESCE(SUM(COALESCE(t.input_tokens, 0)), 0) AS uncached_input,
@@ -212,10 +228,12 @@ async function queryUsageSqlite(dbPath, scope, deadlineMs) {
       COALESCE(SUM(COALESCE(t.cache_creation_tokens, 0)), 0) AS cache_creation,
       COALESCE(SUM(COALESCE(t.output_tokens, 0)), 0) AS output_tokens,
       COALESCE(SUM(COALESCE(t.estimated_cost_usd, 0.0)), 0.0) AS cost_usd,
-      COUNT(*) AS turns
-    FROM token_usage_turns t
-    JOIN latest ON t.session = latest.session
-    WHERE t.status = 'completed'
+      COUNT(*) AS turns,
+      MAX(t.at_ms) AS last_at_ms
+    FROM recent_sessions rs
+    JOIN token_usage_turns t ON t.session = rs.session AND t.status = 'completed'
+    GROUP BY rs.session
+    ORDER BY last_at_ms DESC
   `;
   const sqlToday = `
     SELECT
@@ -224,7 +242,7 @@ async function queryUsageSqlite(dbPath, scope, deadlineMs) {
         SELECT output_tps
         FROM token_usage_turns
         WHERE status = 'completed' AND at_ms >= ${Math.max(0, startOfTodayMs)} AND output_tps IS NOT NULL AND output_tps > 0
-        ORDER BY id DESC
+        ORDER BY at_ms DESC
         LIMIT 1
       ) AS latest_tps,
       COALESCE(SUM(COALESCE(input_tokens, 0)), 0) AS uncached_input,
@@ -236,20 +254,20 @@ async function queryUsageSqlite(dbPath, scope, deadlineMs) {
     FROM token_usage_turns
     WHERE status = 'completed' AND at_ms >= ${Math.max(0, startOfTodayMs)}
   `;
-  const sql = normalizedScope === 'today' ? sqlToday : sqlSession;
+  const sql = normalizedScope === 'today' ? sqlToday : sqlSessions;
 
   for (let attempt = 0; attempt < 2; attempt++) {
     const budget = remainingBudgetMs(deadlineMs);
-    if (budget < 150) return null;
+    if (budget < 150) return [];
     try {
-      return await queryUsageSqliteOnce(dbPath, sql, budget);
+      return await queryUsageSqliteAllOnce(dbPath, sql, budget);
     } catch (err) {
       const msg = String(err?.message || err);
       const isBusy = /SQLITE_BUSY|database is locked|locked/i.test(msg);
       if (!isBusy || attempt === 1) throw err;
     }
   }
-  return null;
+  return [];
 }
 
 function computeTurnTps(turn) {
@@ -262,30 +280,54 @@ function computeTurnTps(turn) {
   return (turn.output_tokens * 1000) / decodeMs;
 }
 
+function rowToFormattedMetrics(row, fallbackTps) {
+  const uncached = Number(row.uncached_input || 0);
+  const cacheRead = Number(row.cache_read || 0);
+  const cacheCreation = Number(row.cache_creation || 0);
+  const output = Number(row.output_tokens || 0);
+  const promptTokens = uncached + cacheRead + cacheCreation;
+  const totalTokens = promptTokens + output;
+  const cacheHitPct = promptTokens > 0 ? (cacheRead / promptTokens) * 100 : null;
+  const dbTps = Number(row.latest_tps || 0);
+  const tps = dbTps > 0 ? dbTps : Number(fallbackTps || 0);
+  const costUsd = Number(row.cost_usd || 0);
+  return {
+    session_id: row.session_id || null,
+    tps,
+    total_tokens: totalTokens,
+    cache_hit_pct: cacheHitPct,
+    cost_usd: costUsd,
+    tpsText: formatTps(tps),
+    tokensText: formatTokens(totalTokens),
+    cacheText: cacheHitPct == null ? null : `缓存命中 ${Math.round(cacheHitPct)}%`,
+    costText: formatCost(costUsd),
+  };
+}
+
 async function collectMetrics(state, settings, deadlineMs) {
   const scope = settings?.scope === 'today' ? 'today' : 'session';
   const dbPath = resolveUsageDbPath();
   if (dbPath) {
     try {
-      const row = await queryUsageSqlite(dbPath, scope, deadlineMs);
-      if (row && Number(row.turns || 0) > 0) {
-        const uncached = Number(row.uncached_input || 0);
-        const cacheRead = Number(row.cache_read || 0);
-        const cacheCreation = Number(row.cache_creation || 0);
-        const output = Number(row.output_tokens || 0);
-        const promptTokens = uncached + cacheRead + cacheCreation;
-        const totalTokens = promptTokens + output;
-        const cacheHitPct = promptTokens > 0 ? (cacheRead / promptTokens) * 100 : null;
-        const dbTps = Number(row.latest_tps || 0);
-        const tps = dbTps > 0 ? dbTps : Number(state.last_tps || 0);
+      const rows = await queryUsageSqlite(dbPath, scope, deadlineMs);
+      const validRows = rows.filter((r) => r && Number(r.turns || 0) > 0);
+      if (validRows.length > 0) {
+        const sessions = {};
+        for (const r of validRows) {
+          if (r.session_id) {
+            sessions[r.session_id] = rowToFormattedMetrics(r, 0);
+          }
+        }
+        const latest = rowToFormattedMetrics(validRows[0], state.last_tps);
         return {
           source: 'usage_sqlite',
           scope,
-          session_id: row.session_id || null,
-          tps,
-          total_tokens: totalTokens,
-          cache_hit_pct: cacheHitPct,
-          cost_usd: Number(row.cost_usd || 0),
+          session_id: latest.session_id,
+          tps: latest.tps,
+          total_tokens: latest.total_tokens,
+          cache_hit_pct: latest.cache_hit_pct,
+          cost_usd: latest.cost_usd,
+          sessions,
           updated_at_ms: Date.now(),
         };
       }
@@ -305,6 +347,7 @@ async function collectMetrics(state, settings, deadlineMs) {
     total_tokens: promptTokens + output,
     cache_hit_pct: promptTokens > 0 ? (cacheRead / promptTokens) * 100 : null,
     cost_usd: null,
+    sessions: {},
     updated_at_ms: Date.now(),
   };
 }
@@ -334,6 +377,17 @@ function formatCost(usd) {
 }
 
 function buildInjectorExpression(metrics) {
+  const compactSessions = {};
+  if (metrics.sessions && typeof metrics.sessions === 'object') {
+    for (const [tag, m] of Object.entries(metrics.sessions)) {
+      compactSessions[tag] = {
+        tpsText: m.tpsText,
+        tokensText: m.tokensText,
+        cacheText: m.cacheText,
+        costText: m.costText,
+      };
+    }
+  }
   const payload = JSON.stringify({
     version: INJECTOR_VERSION,
     tpsText: formatTps(metrics.tps),
@@ -344,9 +398,19 @@ function buildInjectorExpression(metrics) {
         : `缓存命中 ${Math.round(metrics.cache_hit_pct)}%`,
     costText: formatCost(metrics.cost_usd),
     scope: metrics.scope,
+    sessions: compactSessions,
+    emptyEntry: {
+      tpsText: '-- tok/s',
+      tokensText: '0 tok',
+      cacheText: null,
+      costText: '$0.00',
+    },
     barId: STATUS_BAR_ID,
     styleId: STATUS_STYLE_ID,
     composerSelector: COMPOSER_SELECTOR,
+    maxFiberDepth: MAX_FIBER_DEPTH,
+    minConvIdLen: MIN_CONVERSATION_ID_LEN,
+    maxConvIdLen: MAX_CONVERSATION_ID_LEN,
   });
 
   return `(() => {
@@ -354,6 +418,109 @@ function buildInjectorExpression(metrics) {
     const BAR_ID = data.barId;
     const STYLE_ID = data.styleId;
     const COMPOSER_SEL = data.composerSelector;
+
+    // Replicates gateway usage.rs session_tag(): Rust DefaultHasher (64-bit SipHash-1-3, k0=0, k1=0, finalization v2 ^= 0xff)
+    // over utf8(id) + 0xff (Rust str::hash terminator), truncated to low 32 bits as 8-char hex (hasher.finish() as u32).
+    const MASK64 = 0xffffffffffffffffn;
+    function rotl64(x, b) { return ((x << b) | (x >> (64n - b))) & MASK64; }
+    function sipRound(s) {
+      s[0] = (s[0] + s[1]) & MASK64; s[1] = rotl64(s[1], 13n) ^ s[0]; s[0] = rotl64(s[0], 32n);
+      s[2] = (s[2] + s[3]) & MASK64; s[3] = rotl64(s[3], 16n) ^ s[2];
+      s[0] = (s[0] + s[3]) & MASK64; s[3] = rotl64(s[3], 21n) ^ s[0];
+      s[2] = (s[2] + s[1]) & MASK64; s[1] = rotl64(s[1], 17n) ^ s[2]; s[2] = rotl64(s[2], 32n);
+    }
+    let cachedConvId = null;
+    let cachedConvTag = null;
+    function computeSessionTag(sessionId) {
+      if (sessionId === cachedConvId && cachedConvTag) return cachedConvTag;
+      const enc = new TextEncoder().encode(sessionId);
+      const bytes = new Uint8Array(enc.length + 1);
+      bytes.set(enc, 0);
+      bytes[enc.length] = 0xff;
+      const s = [
+        0x736f6d6570736575n,
+        0x646f72616e646f6dn,
+        0x6c7967656e657261n,
+        0x7465646279746573n,
+      ];
+      const fullBlocks = Math.floor(bytes.length / 8);
+      for (let i = 0; i < fullBlocks; i++) {
+        let m = 0n;
+        const base = i * 8;
+        for (let j = 0; j < 8; j++) m |= BigInt(bytes[base + j]) << BigInt(j * 8);
+        s[3] ^= m;
+        sipRound(s);
+        s[0] ^= m;
+      }
+      let b = BigInt(bytes.length & 0xff) << 56n;
+      const rem = bytes.length % 8;
+      const tail = fullBlocks * 8;
+      for (let i = 0; i < rem; i++) b |= BigInt(bytes[tail + i]) << BigInt(i * 8);
+      s[3] ^= b;
+      sipRound(s);
+      s[0] ^= b;
+      s[2] ^= 0xffn;
+      sipRound(s); sipRound(s); sipRound(s);
+      const tag = Number((s[0] ^ s[1] ^ s[2] ^ s[3]) & 0xffffffffn).toString(16).padStart(8, '0');
+      cachedConvId = sessionId;
+      cachedConvTag = tag;
+      return tag;
+    }
+
+    function isValidConvId(val) {
+      return typeof val === 'string' && val.length >= data.minConvIdLen && val.length <= data.maxConvIdLen;
+    }
+
+    function getActiveConversationCandidates(composer) {
+      let fiberId = null;
+      if (composer) {
+        const fKey = Object.keys(composer).find((k) => k.startsWith('__reactFiber$'));
+        if (fKey) {
+          let f = composer[fKey];
+          for (let step = 0; step < data.maxFiberDepth && f; step++) {
+            const pending = f.pendingProps?.conversationId;
+            const memoized = f.memoizedProps?.conversationId;
+            if (isValidConvId(pending)) {
+              fiberId = pending;
+              break;
+            }
+            if (isValidConvId(memoized)) {
+              fiberId = memoized;
+              break;
+            }
+            f = f.return;
+          }
+        }
+      }
+      let sidebarId = null;
+      const activeRow = document.querySelector('[data-app-action-sidebar-thread-active="true"]');
+      if (activeRow) {
+        const archiveId = activeRow.getAttribute('data-sidebar-archive-thread-id');
+        if (isValidConvId(archiveId)) {
+          sidebarId = archiveId;
+        } else {
+          const rawId = activeRow.getAttribute('data-app-action-sidebar-thread-id') || '';
+          const colonIdx = rawId.indexOf(':');
+          const stripped = colonIdx >= 0 ? rawId.slice(colonIdx + 1) : '';
+          if (isValidConvId(stripped)) sidebarId = stripped;
+        }
+      }
+      return { fiberId, sidebarId, mismatch: Boolean(fiberId && sidebarId && fiberId !== sidebarId) };
+    }
+
+    function resolveDisplayEntry(d, composer) {
+      if (d.scope === 'today') {
+        return { tag: 'today', entry: d, mismatch: false };
+      }
+      const { fiberId, sidebarId, mismatch } = getActiveConversationCandidates(composer);
+      const convId = mismatch ? sidebarId : (fiberId || sidebarId);
+      if (!convId) {
+        return { tag: 'unknown', entry: d.emptyEntry, mismatch: false };
+      }
+      const tag = computeSessionTag(convId);
+      const matched = d.sessions && d.sessions[tag];
+      return { tag, entry: matched || d.emptyEntry, mismatch };
+    }
 
     function isElementVisible(el) {
       if (!el || !el.isConnected) return false;
@@ -421,13 +588,16 @@ function buildInjectorExpression(metrics) {
     const svgDb = '<svg class="cm-sl-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="8" cy="4" rx="4.75" ry="1.85"/><path d="M3.25 4v4c0 1.02 2.13 1.85 4.75 1.85S12.75 9.02 12.75 8V4"/><path d="M3.25 8v4c0 1.02 2.13 1.85 4.75 1.85s4.75-.83 4.75-1.85V8"/></svg>';
     const svgCoin = '<svg class="cm-sl-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.75"/><path d="M8 4.75v6.5M9.8 6.35c0-.72-.8-1.2-1.8-1.2s-1.8.48-1.8 1.2c0 .75.7 1.05 1.8 1.3 1.1.25 1.8.55 1.8 1.3 0 .75-.8 1.25-1.8 1.25s-1.8-.5-1.8-1.25"/></svg>';
 
-    function createBar() {
+    function createBar(composer) {
       let bar = document.getElementById(BAR_ID);
       if (!bar) {
         bar = document.createElement('div');
         bar.id = BAR_ID;
       }
       const d = window.__codexMixinStatusLineData || data;
+      const resolved = resolveDisplayEntry(d, composer);
+      const entry = resolved.entry;
+      bar.dataset.sessionTag = resolved.tag;
       bar.textContent = '';
 
       const makeItem = (iconSvg, parts) => {
@@ -448,20 +618,20 @@ function buildInjectorExpression(metrics) {
         return span;
       };
 
-      bar.appendChild(makeItem(svgGauge, [d.tpsText]));
-      bar.appendChild(makeItem(svgDb, d.cacheText ? [d.tokensText, d.cacheText] : [d.tokensText]));
-      bar.appendChild(makeItem(svgCoin, [d.costText]));
-      return bar;
+      bar.appendChild(makeItem(svgGauge, [entry.tpsText]));
+      bar.appendChild(makeItem(svgDb, entry.cacheText ? [entry.tokensText, entry.cacheText] : [entry.tokensText]));
+      bar.appendChild(makeItem(svgCoin, [entry.costText]));
+      return { bar, tag: resolved.tag };
     }
 
     function mount() {
       const composer = findVisibleComposer();
       if (!composer || !composer.parentElement) return false;
-      const bar = createBar();
+      const { bar, tag } = createBar(composer);
       if (bar.previousElementSibling !== composer || bar.parentElement !== composer.parentElement) {
         composer.insertAdjacentElement('afterend', bar);
       }
-      return true;
+      return tag;
     }
 
     function cleanup() {
@@ -484,7 +654,8 @@ function buildInjectorExpression(metrics) {
 
     window.__codexMixinStatusLineData = data;
     window.__codexMixinStatusLineCleanup = cleanup;
-    const mounted = mount();
+    const activeTag = mount();
+    const mounted = Boolean(activeTag);
 
     if (!window.__codexMixinStatusLineObserver || window.__codexMixinStatusLineVersion !== data.version) {
       if (window.__codexMixinStatusLineObserver) {
@@ -498,7 +669,15 @@ function buildInjectorExpression(metrics) {
         if (raf) return;
         const existing = document.getElementById(BAR_ID);
         const visibleComposer = findVisibleComposer();
-        if (visibleComposer && existing && existing.previousElementSibling === visibleComposer) {
+        const d = window.__codexMixinStatusLineData || data;
+        const resolved = visibleComposer ? resolveDisplayEntry(d, visibleComposer) : null;
+        if (
+          visibleComposer &&
+          existing &&
+          existing.previousElementSibling === visibleComposer &&
+          existing.dataset.sessionTag === resolved?.tag &&
+          !resolved?.mismatch
+        ) {
           return;
         }
         raf = requestAnimationFrame(() => {
@@ -523,7 +702,7 @@ function buildInjectorExpression(metrics) {
       window.__codexMixinStatusLineVersion = data.version;
     }
 
-    return { mounted, hasComposer: true };
+    return { mounted, hasComposer: true, activeTag };
   })()`;
 }
 
@@ -812,19 +991,42 @@ async function pushToCodex(state, settings) {
   const port = resolveCdpPort(settings);
   const deadlineMs = Date.now() + TOTAL_REFRESH_BUDGET_MS;
   const metrics = await collectMetrics(state, settings, deadlineMs);
-  state.last_snapshot = metrics;
+  const { sessions: _sessions, ...summarySnapshot } = metrics;
+  state.last_snapshot = summarySnapshot;
   try {
     const res = await cdpEval(port, buildInjectorExpression(metrics), deadlineMs);
+    if (metrics.scope !== 'today' && res?.activeTag) {
+      const active = metrics.sessions && metrics.sessions[res.activeTag];
+      if (active) {
+        state.last_snapshot = {
+          ...summarySnapshot,
+          session_id: active.session_id,
+          tps: active.tps,
+          total_tokens: active.total_tokens,
+          cache_hit_pct: active.cache_hit_pct,
+          cost_usd: active.cost_usd,
+        };
+      } else {
+        state.last_snapshot = {
+          ...summarySnapshot,
+          session_id: res.activeTag,
+          tps: 0,
+          total_tokens: 0,
+          cache_hit_pct: null,
+          cost_usd: 0,
+        };
+      }
+    }
     state.last_cdp_ok = true;
     state.last_cdp_error = null;
     state.last_injected_ms = Date.now();
     saveState(state);
-    return { ok: true, port, metrics, dom: res };
+    return { ok: true, port, metrics: state.last_snapshot, dom: res };
   } catch (err) {
     state.last_cdp_ok = false;
     state.last_cdp_error = err?.message || String(err);
     saveState(state);
-    return { ok: false, port, metrics, error: state.last_cdp_error };
+    return { ok: false, port, metrics: summarySnapshot, error: state.last_cdp_error };
   }
 }
 

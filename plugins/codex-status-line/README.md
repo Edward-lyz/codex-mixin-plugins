@@ -39,5 +39,5 @@ codex-mixin --no-tui plugin action --id codex-status-line --action remove_status
 | 配置键 | 默认值 | 说明 |
 | --- | --- | --- |
 | `cdp_port` | `9222` | 本地 CDP 监听端口（仅连接 `127.0.0.1`） |
-| `scope` | `session` | 统计口径：`session`（当前活跃会话）或 `today`（今日累计） |
+| `scope` | `session` | 统计口径：`session`（按当前打开的会话实时切换，缓存最近 120 个活跃会话）或 `today`（今日全部会话累计） |
 | `enabled_injection` | `true` | 每次请求完成后是否自动刷新状态栏 |

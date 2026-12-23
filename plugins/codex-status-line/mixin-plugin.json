@@ -3,7 +3,7 @@
   "plugin_api": { "major": 1, "min_minor": 0, "max_minor": 1 },
   "id": "codex-status-line",
   "name": "Codex Status Line",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Injects a live status line (tok/s, total tokens, cache hit rate, estimated cost) below the Codex desktop composer via CDP.",
   "description_zh": "通过 CDP 在 Codex 桌面端输入框底部实时显示 tok/s、总 token、缓存命中率与预估花费。",
   "author": "Edward-lyz",
