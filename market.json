@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-23T10:57:04Z",
+  "updated_at": "2026-12-28T11:56:53Z",
   "repository": "https://github.com/Edward-lyz/codex-mixin-plugins",
   "plugins": [
     {
@@ -149,6 +149,21 @@
       "runtime": "node_stdio",
       "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/service-tier-1.0.0.tar.gz",
       "sha256": "93aa18463e37d7388e62fe71eb79c71b1ffb2e868fdf77772a0c213cd40cf936"
+    },
+    {
+      "id": "trae-proxy",
+      "name": "Trae Proxy",
+      "version": "0.2.2",
+      "description": "Trae CN / SOLO CN provider using the official IDE task channel, with browser sign-in, model discovery, quota and optional daily check-in.",
+      "description_zh": "接入 Trae 国内版 / SOLO 国内版官方任务通道，支持浏览器登录、模型发现、额度查询和个人账户自动签到。",
+      "author": "PANJIEpy",
+      "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/trae-proxy",
+      "kinds": [
+        "provider"
+      ],
+      "runtime": "node_stdio",
+      "download_url": "https://raw.githubusercontent.com/Edward-lyz/codex-mixin-plugins/main/dist/trae-proxy-0.2.2.tar.gz",
+      "sha256": "4d81db14b8b310d0cef9ba6786388d2d84a8891534cbab5204040a819a8611c5"
     }
   ]
 }

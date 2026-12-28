@@ -9,6 +9,7 @@ Official native plugin repository and marketplace index (`market.json`) for [cod
 | 需求 | 插件 | 使用方式 |
 | --- | --- | --- |
 | 接入 WorkBuddy、领取每日积分 | [WorkBuddy Proxy](plugins/workbuddy-proxy/README.md) | 选择 2.5 版，登录个人账户，授予签到及对应凭据权限并打开自动签到。2.5 版新增官方客户端指纹与 Turing 设备风控令牌。网关运行即可，无需发起对话。 |
+| 接入 Trae 国内版 / SOLO 国内版 | [Trae Proxy](plugins/trae-proxy/README.md) | 登录前先在设置里选版本（cn / solo），再用浏览器登录个人账户。会话由宿主加密托管，支持模型发现、额度查询和可选自动签到。 |
 | 拦截上游返回的指定模型名 | [Model Fingerprint](plugins/model-fingerprint/README.md) | 2.3 版支持首次交付前重试一次、切换备用目标或拒绝。默认只记录和告警。 |
 | 隐藏发往上游的敏感信息 | [Stream Redaction](plugins/stream-redaction/README.md) | 先核对正文读写权限与替换规则。 |
 | 识别只有推理、没有答案的回复 | [Empty Reply Guard](plugins/empty-reply/README.md) | 将空回复标记为失败，保留工具调用、拒答和截断结果。 |

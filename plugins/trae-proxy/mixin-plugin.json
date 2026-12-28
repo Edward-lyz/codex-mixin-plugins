@@ -1,0 +1,185 @@
+{
+  "author": "PANJIEpy",
+  "capabilities": {
+    "provider": {
+      "api_path": "/api/agent/v3/llm_utils_chat",
+      "base_url": "https://trae-api-cn.mchost.guru",
+      "credential_purpose": "session_{variant}",
+      "display_name": "Trae",
+      "fast_path_http": false,
+      "protocol": "openai_chat",
+      "provider_id": "trae",
+      "supports_auth_login": true,
+      "supports_quota": true,
+      "website_url": "https://www.trae.cn"
+    }
+  },
+  "description": "Trae CN / SOLO CN provider using the official IDE task channel, with browser sign-in, model discovery, quota and optional daily check-in.",
+  "description_zh": "接入 Trae 国内版 / SOLO 国内版官方任务通道，支持浏览器登录、模型发现、额度查询和个人账户自动签到。",
+  "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/trae-proxy",
+  "id": "trae-proxy",
+  "kinds": [
+    "provider"
+  ],
+  "name": "Trae Proxy",
+  "optional": [
+    "auth.browser@1",
+    "auth.refresh@1",
+    "auth.checkin@1",
+    "ui.view@1",
+    "ui.action@1",
+    "host.log@1"
+  ],
+  "permissions": {
+    "auth_origins": [
+      "https://www.trae.cn"
+    ],
+    "credentials": {
+      "action.run/daily_checkin": [
+        "session_{variant}"
+      ],
+      "action.run/refresh_quota": [
+        "session_{variant}"
+      ],
+      "action.run/test_auth": [
+        "session_{variant}"
+      ],
+      "auth.checkin": [
+        "session_{variant}"
+      ],
+      "auth.complete": [
+        "session_{variant}"
+      ],
+      "auth.refresh": [
+        "session_{variant}"
+      ],
+      "provider.fetch": [
+        "session_{variant}"
+      ],
+      "provider.fetch_quota": [
+        "session_{variant}"
+      ],
+      "provider.list_models": [
+        "session_{variant}"
+      ]
+    },
+    "fs_data": false,
+    "mutate_body": true,
+    "net_hosts": [
+      "api5-normal.mchost.guru",
+      "trae-api-cn.mchost.guru",
+      "api.trae.cn",
+      "api.trae.com.cn",
+      "www.trae.cn"
+    ],
+    "read_body": true,
+    "secrets": "own_namespace",
+    "upstream_origins": [
+      "https://api5-normal.mchost.guru",
+      "https://trae-api-cn.mchost.guru",
+      "https://api.trae.cn",
+      "https://api.trae.com.cn"
+    ]
+  },
+  "plugin_api": {
+    "major": 1,
+    "max_minor": 1,
+    "min_minor": 1
+  },
+  "requires": [
+    "provider.http@1",
+    "provider.fetch@1"
+  ],
+  "runtime": {
+    "entry": "index.mjs",
+    "kind": "node_stdio"
+  },
+  "schema_version": 2,
+  "settings_schema": [
+    {
+      "default": "cn",
+      "description": "cn = Trae CN，solo = Trae SOLO CN。登录前选好，两个版本会话分开保存。",
+      "key": "variant",
+      "kind": "select",
+      "label": "Trae 版本",
+      "options": [
+        {
+          "label": "Trae CN（国内版）",
+          "value": "cn"
+        },
+        {
+          "label": "Trae SOLO CN",
+          "value": "solo"
+        }
+      ]
+    },
+    {
+      "default": true,
+      "description": "网关运行时为已授权的个人账户自动领取每日签到积分。",
+      "key": "auto_checkin",
+      "kind": "boolean",
+      "label": "自动签到"
+    },
+    {
+      "key": "session_cn",
+      "kind": "secret",
+      "label": "Host-managed browser session (cn)"
+    },
+    {
+      "key": "session_solo",
+      "kind": "secret",
+      "label": "Host-managed browser session (solo)"
+    }
+  ],
+  "ui": {
+    "actions": [
+      {
+        "binding": {
+          "kind": "auth_browser",
+          "post_sync_models": true,
+          "purpose": "session_{variant}"
+        },
+        "description": "在浏览器登录 Trae 账号（建议用小号）。登录后自动同步模型。",
+        "id": "browser_login",
+        "label": "Browser Sign-in",
+        "primary": true
+      },
+      {
+        "id": "daily_checkin",
+        "label": "Daily Check-in",
+        "primary": false
+      },
+      {
+        "id": "test_auth",
+        "label": "Test Auth & Models",
+        "primary": false
+      },
+      {
+        "binding": {
+          "kind": "sync_models"
+        },
+        "id": "refresh_models",
+        "label": "Refresh Models",
+        "primary": false
+      },
+      {
+        "id": "refresh_quota",
+        "label": "Refresh Quota",
+        "primary": false
+      },
+      {
+        "binding": {
+          "kind": "auth_refresh",
+          "purpose": "session_{variant}"
+        },
+        "id": "refresh_session",
+        "label": "Refresh session"
+      }
+    ],
+    "slots": [
+      "plugin_detail",
+      "quota_wall"
+    ]
+  },
+  "version": "0.2.2"
+}
