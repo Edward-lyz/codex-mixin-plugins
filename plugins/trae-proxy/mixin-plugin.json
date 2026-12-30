@@ -4,7 +4,7 @@
     "provider": {
       "api_path": "/api/agent/v3/llm_utils_chat",
       "base_url": "https://trae-api-cn.mchost.guru",
-      "credential_purpose": "session_{variant}",
+      "credential_purpose": "session",
       "display_name": "Trae",
       "fast_path_http": false,
       "protocol": "openai_chat",
@@ -14,8 +14,8 @@
       "website_url": "https://www.trae.cn"
     }
   },
-  "description": "Trae CN / SOLO CN provider using the official IDE task channel, with browser sign-in, model discovery, quota and optional daily check-in.",
-  "description_zh": "接入 Trae 国内版 / SOLO 国内版官方任务通道，支持浏览器登录、模型发现、额度查询和个人账户自动签到。",
+  "description": "Trae CN / SOLO CN provider with browser sign-in, model discovery, quota and optional daily check-in for personal accounts.",
+  "description_zh": "接入 Trae 国内版 / SOLO 国内版，支持浏览器登录、模型发现、额度查询和个人账户自动签到。",
   "homepage": "https://github.com/Edward-lyz/codex-mixin-plugins/tree/main/plugins/trae-proxy",
   "id": "trae-proxy",
   "kinds": [
@@ -36,31 +36,54 @@
     ],
     "credentials": {
       "action.run/daily_checkin": [
-        "session_{variant}"
+        "session",
+        "session_cn",
+        "session_solo"
       ],
       "action.run/refresh_quota": [
-        "session_{variant}"
+        "session",
+        "session_cn",
+        "session_solo"
       ],
       "action.run/test_auth": [
-        "session_{variant}"
+        "session",
+        "session_cn",
+        "session_solo"
       ],
       "auth.checkin": [
-        "session_{variant}"
+        "session",
+        "session_cn",
+        "session_solo"
       ],
       "auth.complete": [
-        "session_{variant}"
+        "session",
+        "session_cn",
+        "session_solo"
       ],
       "auth.refresh": [
-        "session_{variant}"
+        "session",
+        "session_cn",
+        "session_solo"
       ],
       "provider.fetch": [
-        "session_{variant}"
+        "session",
+        "session_cn",
+        "session_solo"
       ],
       "provider.fetch_quota": [
-        "session_{variant}"
+        "session",
+        "session_cn",
+        "session_solo"
       ],
       "provider.list_models": [
-        "session_{variant}"
+        "session",
+        "session_cn",
+        "session_solo"
+      ],
+      "provider.prepare_request": [
+        "session",
+        "session_cn",
+        "session_solo"
       ]
     },
     "fs_data": false,
@@ -98,7 +121,7 @@
   "settings_schema": [
     {
       "default": "cn",
-      "description": "cn = Trae CN，solo = Trae SOLO CN。登录前选好，两个版本会话分开保存。",
+      "description": "cn = Trae CN，solo = Trae SOLO CN。登录组合两者一致（见 README），该选项主要影响签到来源与显示。",
       "key": "variant",
       "kind": "select",
       "label": "Trae 版本",
@@ -121,14 +144,19 @@
       "label": "自动签到"
     },
     {
+      "key": "session",
+      "kind": "secret",
+      "label": "Host-managed browser session"
+    },
+    {
       "key": "session_cn",
       "kind": "secret",
-      "label": "Host-managed browser session (cn)"
+      "label": "Legacy session slot (cn, read-only migration)"
     },
     {
       "key": "session_solo",
       "kind": "secret",
-      "label": "Host-managed browser session (solo)"
+      "label": "Legacy session slot (solo, read-only migration)"
     }
   ],
   "ui": {
@@ -137,7 +165,7 @@
         "binding": {
           "kind": "auth_browser",
           "post_sync_models": true,
-          "purpose": "session_{variant}"
+          "purpose": "session"
         },
         "description": "在浏览器登录 Trae 账号（建议用小号）。登录后自动同步模型。",
         "id": "browser_login",
@@ -170,7 +198,7 @@
       {
         "binding": {
           "kind": "auth_refresh",
-          "purpose": "session_{variant}"
+          "purpose": "session"
         },
         "id": "refresh_session",
         "label": "Refresh session"
@@ -181,5 +209,5 @@
       "quota_wall"
     ]
   },
-  "version": "0.2.2"
+  "version": "0.3.0"
 }
