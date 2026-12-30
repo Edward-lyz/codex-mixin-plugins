@@ -5,13 +5,15 @@
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { MixinError, serve } from './mixin-sdk.mjs';
-import { runAgentTask } from './agent-task.mjs';
+import { SESSION_KEY, credentialUpdate, deliveredSlots, loadSessionWithSource } from './session.mjs';
 import {
-  CONSTANTS, buildLoginUrl, createSseConverter, dailyCheckin, deviceKeyPair,
-  exchangeAuthCode, fetchModels, fetchQuotaWindows, fetchUserInfo,
-  newDeviceId, newMachineId, parseCallbackParams, pkcePair, requestLoginGuidance,
-  refreshSession,
+  CONSTANTS, boundExchange, buildLoginUrl, buildPreparedRequest, dailyCheckin,
+  deviceKeyPair, ensureModelRoutes, exchangeAuthCode, fetchModels,
+  fetchQuotaWindows, fetchUserInfo, newDeviceId, newMachineId, normalizeApiHost,
+  openChatStream, parseCallbackParams, prepareChatBody, requestLoginGuidance,
+  refreshSession, withDeviceShape,
 } from './trae.mjs';
+import { openV5ChatStream } from './v5.mjs';
 
 const PLUGIN_ID = 'trae-proxy';
 const AUTH_EXPIRY_MS = 300_000;
@@ -19,34 +21,18 @@ const AUTH_EXPIRY_MS = 300_000;
 function variantOf(mixin) {
   return mixin.option('variant') === 'solo' ? 'solo' : 'cn';
 }
-function sessionKey(mixin) {
-  return `session_${variantOf(mixin)}`;
-}
 function loadSession(mixin) {
-  const raw = mixin.credentials.get(sessionKey(mixin));
-  if (!raw) return null;
-  try {
-    const session = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    if (!session?.accessToken) return null;
-    return { variant: variantOf(mixin), ...session };
-  } catch {
-    return null;
-  }
+  const { session } = loadSessionWithSource(mixin);
+  if (!session) return null;
+  // Legacy sessions may carry old-shape device/machine ids; derive the
+  // official shape deterministically for request headers. The derived ids
+  // persist on the next credential write (auth.refresh / re-login).
+  return withDeviceShape({ variant: variantOf(mixin), ...session });
 }
 function requireSession(mixin) {
   const session = loadSession(mixin);
   if (!session) throw new Error('Trae is signed out. Use Browser Sign-in in the plugin page first.');
   return session;
-}
-function credentialUpdate(mixin, input, session) {
-  return {
-    credential_update: {
-      key: sessionKey(mixin),
-      value: JSON.stringify(session),
-      expires_at_ms: session.expiresAt ? session.expiresAt * 1000 : null,
-      expected_revision: input?.credential_revision,
-    },
-  };
 }
 
 // --- Browser sign-in: local 127.0.0.1 callback listener --------------------
@@ -79,7 +65,7 @@ function startCallbackListener() {
 }
 
 async function authBegin({ mixin, input }) {
-  if (input?.purpose !== sessionKey(mixin)) throw new MixinError('invalid_input', 'invalid_input');
+  if (input?.purpose && input.purpose !== SESSION_KEY) throw new MixinError('invalid_input', 'invalid_input');
   if (pendingLogin) {
     pendingLogin.server.close();
     pendingLogin = null;
@@ -87,25 +73,24 @@ async function authBegin({ mixin, input }) {
   const variant = variantOf(mixin);
   const machineId = newMachineId();
   const deviceId = newDeviceId();
-  const { verifier, challenge } = pkcePair();
   const keys = deviceKeyPair();
   const { server, port, callback } = await startCallbackListener();
   const loginTraceId = randomUUID();
   const loginHost = await requestLoginGuidance(loginTraceId);
   pendingLogin = {
     server, callback, variant, machineId, deviceId,
-    codeVerifier: verifier, ...keys,
+    ...keys,
     deadline: Date.now() + AUTH_EXPIRY_MS,
   };
   const url = buildLoginUrl({
-    variant, callbackUrl: `http://127.0.0.1:${port}/authorize`,
-    machineId, deviceId, challenge, loginHost, loginTraceId,
+    callbackUrl: `http://127.0.0.1:${port}/authorize`,
+    machineId, deviceId, loginHost, loginTraceId,
   });
   return { authorization_url: url, state: loginTraceId, expires_at_ms: Date.now() + AUTH_EXPIRY_MS };
 }
 
 async function authComplete({ mixin, input }) {
-  if (input?.purpose !== sessionKey(mixin)) throw new MixinError('invalid_input', 'invalid_input');
+  if (input?.purpose && input.purpose !== SESSION_KEY) throw new MixinError('invalid_input', 'invalid_input');
   const pending = pendingLogin;
   if (!pending) throw new Error('No Trae sign-in in progress. Start Browser Sign-in again.');
   pendingLogin = null;
@@ -117,15 +102,25 @@ async function authComplete({ mixin, input }) {
     const params = await Promise.race([pending.callback, timeout]);
     if (params.error) throw new Error(`Trae sign-in failed: ${params.error}`);
     let tokens;
-    if (params.authCode) {
+    if (params.userJwt?.token) {
+      // Preferred: the callback carries a ready userJwt; no code exchange.
+      tokens = {
+        accessToken: params.userJwt.token,
+        refreshToken: params.userJwt.refreshToken || params.refreshToken,
+        expiresAt: params.userJwt.tokenExpireAt || 0,
+        apiHost: normalizeApiHost(params.host) || CONSTANTS.oauthHosts[0],
+      };
+    } else if (params.authCode) {
       tokens = await exchangeAuthCode({
         variant: pending.variant, authCode: params.authCode,
-        codeVerifier: pending.codeVerifier, machineId: pending.machineId,
+        machineId: pending.machineId,
         deviceId: pending.deviceId, publicKeyPem: pending.publicKeyPem,
       });
-    } else if (params.refreshToken) {
+    } else if (params.refreshToken || params.userJwt?.refreshToken) {
       tokens = await refreshSession({
-        variant: pending.variant, refreshToken: params.refreshToken, accessToken: '',
+        variant: pending.variant,
+        refreshToken: params.refreshToken || params.userJwt.refreshToken,
+        accessToken: '',
       });
     } else {
       throw new Error('Trae sign-in returned no auth code. Please retry.');
@@ -141,22 +136,39 @@ async function authComplete({ mixin, input }) {
       devicePublicKey: pending.publicKeyPem,
       devicePrivateKey: pending.privateKeyPem,
       uid: '', nickname: '', enterpriseId: '',
+      ...(params.userJwt?.clientId ? { clientId: params.userJwt.clientId } : {}),
+      ...(params.host ? { host: params.host } : {}),
+      ...(params.authHost ? { authHost: params.authHost } : {}),
+      ...(params.refreshExpireAt ? { refreshExpireAt: params.refreshExpireAt } : {}),
     };
+    // Try to bind the session to this device right away; on failure keep
+    // the token from the callback (never block sign-in on binding).
+    if (session.refreshToken && session.devicePrivateKey) {
+      try {
+        Object.assign(session, await boundExchange(session));
+      } catch { /* keep original token */ }
+    }
     const info = await fetchUserInfo(session);
     Object.assign(session, info);
-    if (!session.uid && params.identity?.uid) Object.assign(session, params.identity);
-    return credentialUpdate(mixin, input, session);
+    if (!session.uid && params.identity?.uid) {
+      session.uid = params.identity.uid;
+      session.enterpriseId = params.identity.enterpriseId || session.enterpriseId;
+    }
+    if (!session.nickname) {
+      session.nickname = params.identity?.nickname || params.identity?.screenName || '';
+    }
+    return credentialUpdate(input, session);
   } finally {
     pending.server.close();
   }
 }
 
 async function authRefresh({ mixin, input }) {
-  if (input?.purpose !== sessionKey(mixin)) throw new MixinError('invalid_input', 'invalid_input');
+  if (input?.purpose && input.purpose !== SESSION_KEY) throw new MixinError('invalid_input', 'invalid_input');
   const session = requireSession(mixin);
   if (!session.refreshToken) throw new MixinError('credential_expired', 'credential_expired');
   const next = await refreshSession(session);
-  return credentialUpdate(mixin, input, next);
+  return credentialUpdate(input, next);
 }
 
 async function authCheckin({ mixin, input }) {
@@ -182,10 +194,35 @@ async function fetchQuota({ mixin }) {
   return { windows: await fetchQuotaWindows(session) };
 }
 
+function errorResponse(status, message) {
+  return new Response(JSON.stringify({
+    error: { message, type: 'upstream_error', code: String(status) },
+  }), { status, headers: { 'Content-Type': 'application/json' } });
+}
+
 async function providerFetch({ mixin, input, signal }) {
-  const session = requireSession(mixin);
+  let session;
+  try {
+    session = requireSession(mixin);
+  } catch (err) {
+    return errorResponse(401, String(err?.message || 'Trae is signed out.'));
+  }
   const body = input?.body || {};
-  return runAgentTask({ session, body, signal, createSseConverter });
+  const model = String(body.model || CONSTANTS.defaultModel);
+  await ensureModelRoutes(session);
+  const upstreamBody = prepareChatBody(body, session);
+  if (!upstreamBody.messages.length) {
+    return errorResponse(400,
+      'Trae plugin received an empty conversation (no messages/input). ' +
+      'If this persists, report the client and request shape to the plugin author.');
+  }
+  // v5 sealed channel first (v3 llm_utils_chat answers 4011 to
+  // non-official clients since 2026-12-26); HTTP 404 on v5 falls back to
+  // the legacy v3 stream. Upstream errors come back as mapped JSON errors.
+  return openV5ChatStream({
+    session, body: upstreamBody, model, signal,
+    fallbackV3: () => openChatStream({ session, body: upstreamBody, model, signal }),
+  });
 }
 
 async function actionRun({ mixin, input }) {
@@ -212,13 +249,9 @@ async function actionRun({ mixin, input }) {
   if (actionId === 'refresh_quota') {
     const { windows } = await fetchQuota({ mixin });
     const w = windows[0];
-    const dbg = w?.debug;
-    const dbgText = dbg && dbg.length
-      ? ' | ' + dbg.map((d) => `${d.endpoint}=>${d.status ?? d.thrown} ${(d.body || d.thrown || '').slice(0, 120)}`).join('; ')
-      : '';
     return {
       ok: !w?.error,
-      message: w?.error ? `额度查询失败${dbgText}` : `Trae 剩余额度 ${w.remaining ?? w.balance}`,
+      message: w?.error ? '额度查询失败' : `Trae 剩余额度 ${w.remaining ?? w.balance}`,
       data: { windows },
     };
   }
@@ -226,7 +259,8 @@ async function actionRun({ mixin, input }) {
 }
 
 async function uiRender({ mixin }) {
-  const session = loadSession(mixin);
+  const { session, source } = loadSessionWithSource(mixin);
+  const slots = deliveredSlots(mixin);
   return {
     title: 'Trae',
     blocks: [{
@@ -234,8 +268,13 @@ async function uiRender({ mixin }) {
       title: '账号',
       items: [
         { key: '版本', value: variantOf(mixin) === 'solo' ? 'Trae SOLO CN' : 'Trae CN' },
-        { key: '登录状态', value: session ? `已登录${session.nickname ? `（${session.nickname}）` : ''}` : '未登录' },
+        // ui.render cannot be credential-scoped (host validator rejects it),
+        // so this view usually cannot see the session. Do not claim signed
+        // out; the Test Auth action (action.run/test_auth, credential-scoped)
+        // is the source of truth.
+        { key: '登录状态', value: session ? `已登录${session.nickname ? `（${session.nickname}）` : ''}` : '点 Test Auth & Models 验证（本页无凭证权限）' },
         { key: '自动签到', value: mixin.option('auto_checkin') === true ? '已开启' : '已关闭' },
+        { key: '诊断', value: `session 来源: ${source || '无'}；宿主下发槽位: ${slots.length ? slots.join(', ') : '无'}` },
       ],
     }],
   };
@@ -250,6 +289,11 @@ serve({
     'provider.list_models': listModels,
     'provider.fetch_quota': fetchQuota,
     'provider.fetch': providerFetch,
+    'provider.prepare_request': async ({ mixin, input }) => {
+      const session = requireSession(mixin);
+      await ensureModelRoutes(session);
+      return buildPreparedRequest(session, input?.model_id);
+    },
     'action.run': actionRun,
     'ui.render': uiRender,
   },
